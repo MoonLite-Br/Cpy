@@ -946,18 +946,18 @@ static Value tm_tzoffset(ARGS) {
 }
 
 /* --------------------------------------------------------------- os */
-static Value os_chdir(ARGS) { UNUSED; chk("chdir", n, 1, 1); Str *p = need_str(a[0], "path"); if (chdir(p->s) != 0) { int e = errno; throw_error(e == ENOENT ? "FileNotFoundError" : "OSError", "[Errno %d] %s: '%s'", e, strerror(e), p->s); } return V_none(); }
+static Value os_chdir(ARGS) { UNUSED; chk("chdir", n, 1, 1); Str *p = need_str(a[0], "path"); if (chdir(p->s) != 0) { int e = errno; throw_errno(e, p->s, NULL); } return V_none(); }
 static Value os_listdir(ARGS) {
   UNUSED; chk("listdir", n, 0, 1); const char *p = n ? need_str(a[0], "path")->s : ".";
   DIR *d = opendir(p);
-  if (!d) { int e = errno; throw_error(e == ENOENT ? "FileNotFoundError" : "OSError", "[Errno %d] %s: '%s'", e, strerror(e), p); }
+  if (!d) { int e = errno; throw_errno(e, p, NULL); }
   List *l = list_new(0); struct dirent *de;
   while ((de = readdir(d))) { if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, "..")) continue; list_append_own(l, V_str(de->d_name)); }
   closedir(d); return V_obj(l, T_LIST);
 }
 static Value os_mkdir(ARGS) {
   UNUSED; chk("mkdir", n, 1, 2); Str *p = need_str(a[0], "path");
-  if (mkdir(p->s, 0777) != 0) { int e = errno; throw_error(e == EEXIST ? "FileExistsError" : e == ENOENT ? "FileNotFoundError" : "OSError", "[Errno %d] %s: '%s'", e, strerror(e), p->s); }
+  if (mkdir(p->s, 0777) != 0) { int e = errno; throw_errno(e, p->s, NULL); }
   return V_none();
 }
 static Value os_makedirs(ARGS) {
@@ -965,11 +965,11 @@ static Value os_makedirs(ARGS) {
   if (k) exist_ok = val_truthy(*k); else if (n == 3) exist_ok = val_truthy(a[2]);
   char tmp[PATH_MAX]; snprintf(tmp, sizeof tmp, "%s", p->s);
   for (char *q = tmp + 1; *q; q++) if (*q == '/') { *q = 0; mkdir(tmp, 0777); *q = '/'; }
-  if (mkdir(tmp, 0777) != 0) { int e = errno; if (!(e == EEXIST && exist_ok)) throw_error(e == EEXIST ? "FileExistsError" : "OSError", "[Errno %d] %s: '%s'", e, strerror(e), p->s); }
+  if (mkdir(tmp, 0777) != 0) { int e = errno; if (!(e == EEXIST && exist_ok)) throw_errno(e, p->s, NULL); }
   return V_none();
 }
-static Value os_rmdir(ARGS) { UNUSED; chk("rmdir", n, 1, 1); Str *p = need_str(a[0], "path"); if (rmdir(p->s) != 0) { int e = errno; throw_error(e == ENOENT ? "FileNotFoundError" : "OSError", "[Errno %d] %s: '%s'", e, strerror(e), p->s); } return V_none(); }
-static Value os_rename(ARGS) { UNUSED; chk("rename", n, 2, 2); Str *p = need_str(a[0], "src"), *q = need_str(a[1], "dst"); if (rename(p->s, q->s) != 0) { int e = errno; throw_error(e == ENOENT ? "FileNotFoundError" : "OSError", "[Errno %d] %s: '%s' -> '%s'", e, strerror(e), p->s, q->s); } return V_none(); }
+static Value os_rmdir(ARGS) { UNUSED; chk("rmdir", n, 1, 1); Str *p = need_str(a[0], "path"); if (rmdir(p->s) != 0) { int e = errno; throw_errno(e, p->s, NULL); } return V_none(); }
+static Value os_rename(ARGS) { UNUSED; chk("rename", n, 2, 2); Str *p = need_str(a[0], "src"), *q = need_str(a[1], "dst"); if (rename(p->s, q->s) != 0) { int e = errno; throw_errno(e, p->s, q->s); } return V_none(); }
 static Value os_system(ARGS) {
   UNUSED; chk("system", n, 1, 1); fflush(stdout); fflush(stderr);
   int r = system(need_str(a[0], "command")->s);
@@ -1043,8 +1043,8 @@ static Value path_expanduser(ARGS) {
   return inc(a[0]);
 }
 static Value path_isabs(ARGS) { UNUSED; chk("isabs", n, 1, 1); Str *p = need_str(a[0], "path"); return V_bool(p->len && p->s[0] == '/'); }
-static Value path_getsize(ARGS) { UNUSED; chk("getsize", n, 1, 1); struct stat st; Str *p = need_str(a[0], "path"); if (stat(p->s, &st) != 0) { int e = errno; throw_error("FileNotFoundError", "[Errno %d] %s: '%s'", e, strerror(e), p->s); } return V_int((int64_t)st.st_size); }
-static Value path_getmtime(ARGS) { UNUSED; chk("getmtime", n, 1, 1); struct stat st; Str *p = need_str(a[0], "path"); if (stat(p->s, &st) != 0) { int e = errno; throw_error("FileNotFoundError", "[Errno %d] %s: '%s'", e, strerror(e), p->s); } return V_float((double)st.st_mtime); }
+static Value path_getsize(ARGS) { UNUSED; chk("getsize", n, 1, 1); struct stat st; Str *p = need_str(a[0], "path"); if (stat(p->s, &st) != 0) { int e = errno; throw_errno(e, p->s, NULL); } return V_int((int64_t)st.st_size); }
+static Value path_getmtime(ARGS) { UNUSED; chk("getmtime", n, 1, 1); struct stat st; Str *p = need_str(a[0], "path"); if (stat(p->s, &st) != 0) { int e = errno; throw_errno(e, p->s, NULL); } return V_float((double)st.st_mtime); }
 
 /* random extras */
 static Value r_sample(ARGS) {
@@ -1091,10 +1091,10 @@ void set_sys_argv(int argc, char **argv) {
   g_argv = V_obj(l, T_LIST);
 }
 static Value sys_exit(ARGS) {
-  UNUSED; chk("exit", n, 0, 1); fflush(stdout);
-  int code = 0;
-  if (n == 1) { if (a[0].t == T_INT) code = (int)a[0].i; else if (a[0].t != T_NONE) { Str *s = val_str(a[0]); fprintf(stderr, "%s\n", s->s); odec(s); code = 1; } }
-  exit(code);
+  UNUSED; chk("exit", n, 0, 1);
+  Value *c = dict_find_cstr(g_builtins, "SystemExit");
+  Value exc = call_value(*c, a, n, NULL);
+  throw_value(exc);
 }
 int g_max_depth = MAX_DEPTH;
 static Value sys_getrec(ARGS) { UNUSED; return V_int(g_max_depth); }
@@ -1108,7 +1108,7 @@ static Value os_getenv(ARGS) {
 static Value os_getcwd(ARGS) { UNUSED; char b[4096]; if (!getcwd(b, sizeof b)) throw_error("OSError", "getcwd failed"); return V_str(b); }
 static Value os_remove(ARGS) {
   UNUSED; chk("remove", n, 1, 1); Str *p = need_str(a[0], "remove()");
-  if (remove(p->s) != 0) { int e = errno; throw_error(e == ENOENT ? "FileNotFoundError" : "OSError", "[Errno %d] %s: '%s'", e, strerror(e), p->s); }
+  if (remove(p->s) != 0) { int e = errno; throw_errno(e, p->s, NULL); }
   return V_none();
 }
 

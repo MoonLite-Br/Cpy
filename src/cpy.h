@@ -237,6 +237,7 @@ int call_dunder(Value self, const char *name, Value *args, int n, Value *out);
 void throw_error(const char *cls, const char *fmt, ...) __attribute__((noreturn, format(printf, 2, 3)));
 void throw_value(Value exc) __attribute__((noreturn));
 void throw_keyerror(Value key) __attribute__((noreturn));
+void throw_errno(int e, const char *fn, const char *fn2) __attribute__((noreturn));
 Value get_attr(Value obj, Str *name);
 void set_attr(Value obj, Str *name, Value v);
 int is_instance_of(Value obj, Class *cls);

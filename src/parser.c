@@ -625,7 +625,7 @@ static void parse_simple_line(NodeVec *out) {
       n = new_node(N_RAISE, line);
       if (T[P].k != TK_NEWLINE && T[P].k != TK_EOF && !is_op(";")) {
         n->a = parse_test();
-        if (accept_kw("from")) parse_test();
+        if (accept_kw("from")) n->b = parse_test();
       }
     } else if (accept_kw("import")) {
       for (;;) {

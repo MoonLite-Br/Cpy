@@ -1,6 +1,7 @@
 /* interp.c - tree-walking evaluator: scopes, calls, classes, exceptions, imports */
 #include <alloca.h>
 #include "cpy.h"
+#include <errno.h>
 
 Env *g_globals, *g_benv;
 Dict *g_builtins, *g_modules;
@@ -83,6 +84,16 @@ void clear_traceback(void) { g_tb_len = 0; }
 
 void report_uncaught(Value exc) {
   fflush(stdout);
+  if (exc.t == T_INST && !strcmp(((Inst *)exc.o)->cls->name->s, "SystemExit")) {
+    Value code; int rc = 0;
+    if (try_get_attr(exc, INTERN("code"), &code)) {
+      if (code.t == T_INT) rc = (int)code.i;
+      else if (code.t == T_BOOL) rc = (int)code.i;
+      else if (code.t != T_NONE) { Str *s = val_str(code); fprintf(stderr, "%s\n", s->s); odec(s); rc = 1; }
+      decref(code);
+    }
+    exit(rc);
+  }
   if (g_tb_len) fputs(g_tb, stderr);
   const char *cn = exc.t == T_INST ? ((Inst *)exc.o)->cls->name->s : type_name(exc);
   char msg[1024]; msg[0] = 0;
@@ -116,6 +127,38 @@ void throw_error(const char *cls, const char *fmt, ...) {
   Value exc = call_value(*c, &msg, 1, NULL);
   g_raising = 0;
   decref(msg);
+  throw_value(exc);
+}
+
+
+void throw_errno(int e, const char *fn, const char *fn2) {
+  const char *cls = "OSError";
+  switch (e) {
+    case ENOENT: cls = "FileNotFoundError"; break;
+    case EEXIST: cls = "FileExistsError"; break;
+    case EACCES: case EPERM: cls = "PermissionError"; break;
+    case EISDIR: cls = "IsADirectoryError"; break;
+    case ENOTDIR: cls = "NotADirectoryError"; break;
+    case EINTR: cls = "InterruptedError"; break;
+    case ECHILD: cls = "ChildProcessError"; break;
+    case ESRCH: cls = "ProcessLookupError"; break;
+    case EAGAIN: cls = "BlockingIOError"; break;
+    case EPIPE: cls = "BrokenPipeError"; break;
+    case ECONNABORTED: cls = "ConnectionAbortedError"; break;
+    case ECONNREFUSED: cls = "ConnectionRefusedError"; break;
+    case ECONNRESET: cls = "ConnectionResetError"; break;
+    case ETIMEDOUT: cls = "TimeoutError"; break;
+  }
+  Value *c = dict_find_cstr(g_builtins, cls);
+  if (!c || g_raising) { fflush(stdout); fprintf(stderr, "cpy: fatal error: %s: %s\n", cls, strerror(e)); exit(1); }
+  Value args[5]; int n = 2;
+  args[0] = V_int(e); args[1] = V_str(strerror(e));
+  if (fn) { args[2] = V_str(fn); n = 3; }
+  if (fn2) { args[3] = V_none(); args[4] = V_str(fn2); n = 5; }
+  g_raising = 1;
+  Value exc = call_value(*c, args, n, NULL);
+  g_raising = 0;
+  decref(args[1]); if (fn) decref(args[2]); if (fn2) decref(args[4]);
   throw_value(exc);
 }
 
@@ -1808,6 +1851,17 @@ static int __attribute__((noinline)) exec_cold(Node *n, Env *env) {
     if (e.t == T_CLASS) { Value r = call_value(e, NULL, 0, NULL); decref(e); e = r; }
     g_line = n->line;
     if (e.t != T_INST || !is_instance_of(e, C_BaseException)) throw_error("TypeError", "exceptions must derive from BaseException");
+    if (n->b) {
+      Value c = eval(n->b, env);
+      if (c.t == T_CLASS) { Value r = call_value(c, NULL, 0, NULL); decref(c); c = r; }
+      if (c.t != T_NONE && !(c.t == T_INST && is_instance_of(c, C_BaseException))) throw_error("TypeError", "exception causes must derive from BaseException");
+      set_attr(e, INTERN("__cause__"), c); decref(c);
+      set_attr(e, INTERN("__suppress_context__"), V_bool(1));
+    }
+    { Value cur = g_frame ? g_frame->exc : V_none();
+      if (cur.t == T_INST && cur.o != e.o) {
+        Value old; if (try_get_attr(e, INTERN("__context__"), &old)) { int none = old.t == T_NONE; decref(old); if (none) set_attr(e, INTERN("__context__"), cur); }
+      } }
     throw_value(e);
   }
   case N_ASSERT: {
@@ -2031,42 +2085,126 @@ static Str *resolve_relative(Str *mod, int level, Env *env) {
 static const char *PRELUDE =
   "class object:\n    pass\n"
   "class BaseException:\n"
-  "    def __init__(self, msg=\"\"):\n        self.msg = msg\n"
-  "    def __str__(self):\n        return str(self.msg)\n"
+  "    __cause__ = None\n    __context__ = None\n    __suppress_context__ = False\n    __traceback__ = None\n"
+  "    def __init__(self, *args):\n        self.args = args\n"
+  "    def __str__(self):\n"
+  "        a = self.args\n"
+  "        if len(a) == 0: return ''\n"
+  "        if len(a) == 1: return str(a[0])\n"
+  "        return str(a)\n"
+  "    def __repr__(self):\n"
+  "        a = self.args\n"
+  "        n = type(self).__name__\n"
+  "        if len(a) == 1: return n + '(' + repr(a[0]) + ')'\n"
+  "        return n + repr(a)\n"
+  "    def with_traceback(self, tb):\n        self.__traceback__ = tb\n        return self\n"
+  "    def add_note(self, note):\n"
+  "        if not hasattr(self, '__notes__'): self.__notes__ = []\n"
+  "        self.__notes__.append(note)\n"
   "class Exception(BaseException): pass\n"
   "class ArithmeticError(Exception): pass\n"
   "class ZeroDivisionError(ArithmeticError): pass\n"
   "class OverflowError(ArithmeticError): pass\n"
+  "class FloatingPointError(ArithmeticError): pass\n"
   "class MemoryError(Exception): pass\n"
   "class LookupError(Exception): pass\n"
   "class IndexError(LookupError): pass\n"
-  "class KeyError(LookupError):\n    def __str__(self):\n        return repr(self.msg)\n"
+  "class KeyError(LookupError):\n"
+  "    def __str__(self):\n"
+  "        if len(self.args) == 1: return repr(self.args[0])\n"
+  "        return BaseException.__str__(self)\n"
   "class ValueError(Exception): pass\n"
+  "class UnicodeError(ValueError): pass\n"
+  "class UnicodeDecodeError(UnicodeError): pass\n"
+  "class UnicodeEncodeError(UnicodeError): pass\n"
+  "class UnicodeTranslateError(UnicodeError): pass\n"
   "class TypeError(Exception): pass\n"
-  "class NameError(Exception): pass\n"
+  "class NameError(Exception):\n"
+  "    def __init__(self, *args, name=None):\n        self.args = args\n        self.name = name\n"
   "class UnboundLocalError(NameError): pass\n"
-  "class AttributeError(Exception): pass\n"
+  "class AttributeError(Exception):\n"
+  "    def __init__(self, *args, name=None, obj=None):\n        self.args = args\n        self.name = name\n        self.obj = obj\n"
   "class RuntimeError(Exception): pass\n"
   "class RecursionError(RuntimeError): pass\n"
   "class NotImplementedError(RuntimeError): pass\n"
-  "class ImportError(Exception): pass\n"
-  "class SyntaxError(Exception): pass\n"
+  "class PythonFinalizationError(RuntimeError): pass\n"
+  "class ImportError(Exception):\n"
+  "    def __init__(self, *args, name=None, path=None):\n        self.args = args\n        self.name = name\n        self.path = path\n        self.msg = args[0] if args else None\n"
+  "class ModuleNotFoundError(ImportError): pass\n"
+  "class SyntaxError(Exception):\n"
+  "    def __init__(self, *args):\n"
+  "        self.args = args\n"
+  "        self.msg = args[0] if args else None\n"
+  "        self.filename = None\n        self.lineno = None\n        self.offset = None\n        self.text = None\n"
+  "        if len(args) > 1 and isinstance(args[1], tuple) and len(args[1]) >= 4:\n"
+  "            self.filename, self.lineno, self.offset, self.text = args[1][:4]\n"
+  "class IndentationError(SyntaxError): pass\n"
+  "class TabError(IndentationError): pass\n"
   "class AssertionError(Exception): pass\n"
-  "class StopIteration(Exception): pass\n"
+  "class StopIteration(Exception):\n"
+  "    def __init__(self, *args):\n        self.args = args\n        self.value = args[0] if args else None\n"
+  "class StopAsyncIteration(Exception): pass\n"
   "class EOFError(Exception): pass\n"
-  "class OSError(Exception): pass\n"
+  "class BufferError(Exception): pass\n"
+  "class ReferenceError(Exception): pass\n"
+  "class SystemError(Exception): pass\n"
+  "class OSError(Exception):\n"
+  "    def __init__(self, *args):\n"
+  "        self.args = args\n"
+  "        self.errno = None\n        self.strerror = None\n        self.filename = None\n        self.filename2 = None\n"
+  "        if len(args) >= 2:\n"
+  "            self.errno = args[0]\n            self.strerror = args[1]\n"
+  "            if len(args) >= 3: self.filename = args[2]\n"
+  "            if len(args) >= 5: self.filename2 = args[4]\n"
+  "    def __str__(self):\n"
+  "        if self.errno is not None and self.strerror is not None:\n"
+  "            if self.filename is not None:\n"
+  "                if self.filename2 is not None:\n"
+  "                    return '[Errno %d] %s: %r -> %r' % (self.errno, self.strerror, self.filename, self.filename2)\n"
+  "                return '[Errno %d] %s: %r' % (self.errno, self.strerror, self.filename)\n"
+  "            return '[Errno %d] %s' % (self.errno, self.strerror)\n"
+  "        return BaseException.__str__(self)\n"
   "class FileNotFoundError(OSError): pass\n"
   "class FileExistsError(OSError): pass\n"
+  "class PermissionError(OSError): pass\n"
+  "class IsADirectoryError(OSError): pass\n"
+  "class NotADirectoryError(OSError): pass\n"
+  "class InterruptedError(OSError): pass\n"
+  "class ChildProcessError(OSError): pass\n"
+  "class ProcessLookupError(OSError): pass\n"
+  "class BlockingIOError(OSError): pass\n"
   "class TimeoutError(OSError): pass\n"
   "class ConnectionError(OSError): pass\n"
+  "class BrokenPipeError(ConnectionError): pass\n"
+  "class ConnectionAbortedError(ConnectionError): pass\n"
   "class ConnectionRefusedError(ConnectionError): pass\n"
   "class ConnectionResetError(ConnectionError): pass\n"
   "class SSLError(OSError): pass\n"
   "class SSLCertVerificationError(SSLError): pass\n"
+  "class Warning(Exception): pass\n"
+  "class UserWarning(Warning): pass\n"
+  "class DeprecationWarning(Warning): pass\n"
+  "class PendingDeprecationWarning(Warning): pass\n"
+  "class SyntaxWarning(Warning): pass\n"
+  "class RuntimeWarning(Warning): pass\n"
+  "class FutureWarning(Warning): pass\n"
+  "class ImportWarning(Warning): pass\n"
+  "class UnicodeWarning(Warning): pass\n"
+  "class BytesWarning(Warning): pass\n"
+  "class ResourceWarning(Warning): pass\n"
+  "class EncodingWarning(Warning): pass\n"
   "class KeyboardInterrupt(BaseException): pass\n"
   "class GeneratorExit(BaseException): pass\n"
-  "class SystemExit(BaseException): pass\n"
-  "IOError = OSError\n";
+  "class SystemExit(BaseException):\n"
+  "    def __init__(self, *args):\n        self.args = args\n        self.code = args[0] if args else None\n"
+  "class BaseExceptionGroup(BaseException):\n"
+  "    def __init__(self, message, exceptions):\n"
+  "        self.args = (message, exceptions)\n        self.message = message\n        self.exceptions = tuple(exceptions)\n"
+  "    def __str__(self):\n"
+  "        n = len(self.exceptions)\n"
+  "        return '%s (%d sub-exception%s)' % (self.message, n, '' if n == 1 else 's')\n"
+  "class ExceptionGroup(BaseExceptionGroup, Exception): pass\n"
+  "IOError = OSError\nEnvironmentError = OSError\n";
 
 void interp_init(void) {
   S_init = INTERN("__init__"); S_name = INTERN("__name__"); S_str = INTERN("__str__"); S_repr = INTERN("__repr__");

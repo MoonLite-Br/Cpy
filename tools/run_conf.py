@@ -11,7 +11,7 @@ only = [a for a in sys.argv[2:] if a in {"core","oop","exceptions","types","buil
 
 def run(cmd, f):
     try:
-        r = subprocess.run(cmd + [f], capture_output=True, timeout=20, env={**os.environ, "PYTHONHASHSEED": "0", "NO_COLOR": "1"})
+        r = subprocess.run(cmd + [f], capture_output=True, timeout=20, stdin=subprocess.DEVNULL, env={**os.environ, "PYTHONHASHSEED": "0", "NO_COLOR": "1"})
         return r.stdout.decode("utf-8", "replace")
     except subprocess.TimeoutExpired:
         return "<<TIMEOUT>>"

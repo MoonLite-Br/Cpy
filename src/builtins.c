@@ -668,13 +668,9 @@ static Value bi_super(ARGS) {
 
 static Value bi_exit(ARGS) {
   UNUSED; chk("exit", n, 0, 1);
-  fflush(stdout);
-  int code = 0;
-  if (n == 1) {
-    if (a[0].t == T_INT) code = (int)a[0].i;
-    else if (a[0].t != T_NONE) { Str *s = val_str(a[0]); fprintf(stderr, "%s\n", s->s); odec(s); code = 1; }
-  }
-  exit(code);
+  Value *c = dict_find_cstr(g_builtins, "SystemExit");
+  Value exc = call_value(*c, a, n, NULL);
+  throw_value(exc);
 }
 
 static Value bi_open(ARGS) {
@@ -689,7 +685,7 @@ static Value bi_open(ARGS) {
   FILE *fp = fopen(path->s, m);
   if (!fp) {
     int e = errno;
-    throw_error(e == ENOENT ? "FileNotFoundError" : "OSError", "[Errno %d] %s: '%s'", e, strerror(e), path->s);
+    throw_errno(e, path->s, NULL);
   }
   return make_file(fp);
 }
@@ -699,14 +695,14 @@ static Value bi_read(ARGS) {
   UNUSED; chk("read", n, 1, 1);
   Str *path = need_str(a[0], "read() path");
   int64_t len; char *src = read_file(path->s, &len);
-  if (!src) { int e = errno; throw_error(e == ENOENT ? "FileNotFoundError" : "OSError", "[Errno %d] %s: '%s'", e, strerror(e), path->s); }
+  if (!src) { int e = errno; throw_errno(e, path->s, NULL); }
   Value v = V_strn(src, (int)len); free(src); return v;
 }
 static Value bi_write(ARGS) {
   UNUSED; chk("write", n, 2, 2);
   Str *path = need_str(a[0], "write() path"), *text = need_str(a[1], "write() text");
   FILE *fp = fopen(path->s, "wb");
-  if (!fp) { int e = errno; throw_error("OSError", "[Errno %d] %s: '%s'", e, strerror(e), path->s); }
+  if (!fp) { int e = errno; throw_errno(e, path->s, NULL); }
   fwrite(text->s, 1, text->len, fp); fclose(fp);
   return V_int(text->cplen);
 }
