@@ -113,7 +113,10 @@ def main():
             print("aotc: failed to build the runtime library -- see the error above")
             sys.exit(1)
 
-    cmd = f"{cc} -O2 -I{ROOT}/src -o {out_path} {c_path} {lib} -lm -pthread"
+    extra = ""
+    if os.system(f"nm {lib} 2>/dev/null | grep -q SSL_CTX_new") == 0:
+        extra = " -lssl -lcrypto"
+    cmd = f"{cc} -O2 -I{ROOT}/src -o {out_path} {c_path} {lib} -lm -pthread{extra}"
     rc = os.system(cmd)
     if not keep_c:
         os.remove(c_path)
