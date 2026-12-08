@@ -39,7 +39,7 @@ check() { # name, expected, actual
 }
 check "-c" "5050" "$("$BIN" -c 'print(sum(range(101)))')"
 check "stdin script" "42" "$(echo 'print(6 * 7)' | "$BIN")"
-check "--version" "cpy 1.12.0" "$("$BIN" --version)"
+check "--version" "cpy 1.13.0-dev" "$("$BIN" --version)"
 "$BIN" -c 'raise ValueError("x")' >/dev/null 2>&1; check "uncaught exit code" "1" "$?"
 "$BIN" -c 'def f(:' >/dev/null 2>&1; check "syntax error exit code" "1" "$?"
 "$BIN" -c 'exit(7)' >/dev/null 2>&1; check "exit(7)" "7" "$?"
