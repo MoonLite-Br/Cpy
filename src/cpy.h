@@ -21,7 +21,7 @@
 #include <setjmp.h>
 #include <ctype.h>
 
-#define CPY_VERSION "1.12.0"
+#define CPY_VERSION "1.13.0-dev"
 #define MAX_PARAMS 32
 #define MAX_DEPTH 1000
 #define MAX_KW 16
@@ -373,6 +373,7 @@ Str *need_str(Value v, const char *ctx);
 int try_get_attr(Value o, Str *name, Value *out);
 Value make_file(FILE *fp);
 void methods_init(void);
+void evalx_init(void);
 void reg_builtin(const char *name, BuiltinFn fn);
 Value new_builtin(const char *name, BuiltinFn fn);
 

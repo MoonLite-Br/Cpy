@@ -35,9 +35,22 @@ Value *builtin_method_raw(Value obj, Str *name) {
   return dict_find_str(t, name);
 }
 
+Dict *int_methods, *float_methods, *bytes_methods_d;
+void methods_late_init(void);
 Value builtin_method(Value obj, Str *name) {
   Dict *t = NULL;
   switch (obj.t) {
+  case T_INT: case T_BOOL: case T_BIGINT:
+    if (name->len <= 11) {
+      if (!strcmp(name->s, "real") || !strcmp(name->s, "numerator")) return obj.t == T_BOOL ? V_int(obj.i) : inc(obj);
+      if (!strcmp(name->s, "imag")) return V_int(0);
+      if (!strcmp(name->s, "denominator")) return V_int(1);
+    }
+    t = int_methods; break;
+  case T_FLOAT:
+    if (!strcmp(name->s, "real")) return obj;
+    if (!strcmp(name->s, "imag")) return V_float(0.0);
+    t = float_methods; break;
   case T_STR: t = str_methods; break;
   case T_LIST: t = list_methods; break;
   case T_TUPLE: t = tuple_methods; break;
@@ -232,11 +245,15 @@ static Value s_rfind(ARGS) { (void)kw; chk("rfind", n, 2, 4); return V_int(find_
 static Value s_index(ARGS) { (void)kw; chk("index", n, 2, 4); int r = find_impl(a, n, 0); if (r < 0) throw_error("ValueError", "substring not found"); return V_int(r); }
 static Value s_rindex(ARGS) { (void)kw; chk("rindex", n, 2, 4); int r = find_impl(a, n, 1); if (r < 0) throw_error("ValueError", "substring not found"); return V_int(r); }
 static Value s_count(ARGS) {
-  UNUSED; chk("count", n, 2, 2);
+  UNUSED; chk("count", n, 2, 4);
   Str *s = SELF, *t = need_str(a[1], "argument");
-  if (t->len == 0) return V_int(s->cplen + 1);
-  int c = 0, i = 0;
-  for (;;) { const char *f = memmem(s->s + i, s->len - i, t->s, t->len); if (!f) break; c++; i = (int)(f - s->s) + t->len; }
+  int start = 0, end = s->len;
+  if (n >= 3 && a[2].t != T_NONE) { int64_t st = need_int(a[2], "start"); if (st < 0) st += s->cplen; if (st < 0) st = 0; if (st > s->cplen) return V_int(0); start = str_cp_offset(s, (int)st); }
+  if (n >= 4 && a[3].t != T_NONE) { int64_t en = need_int(a[3], "end"); if (en < 0) en += s->cplen; if (en < 0) en = 0; if (en > s->cplen) en = s->cplen; end = str_cp_offset(s, (int)en); }
+  if (end < start) return V_int(0);
+  if (t->len == 0) { int cps = 0; for (int i = start; i < end; i++) if (((unsigned char)s->s[i] & 0xC0) != 0x80) cps++; return V_int(cps + 1); }
+  int c = 0, i = start;
+  for (;;) { const char *f = memmem(s->s + i, end - i, t->s, t->len); if (!f) break; c++; i = (int)(f - s->s) + t->len; }
   return V_int(c);
 }
 static int affix(Value *a, int n, int suffix) {
@@ -1184,7 +1201,7 @@ Value builtin_module(const char *name) {
 
 void methods_init(void) {
   str_methods = dict_new(); list_methods = dict_new(); tuple_methods = dict_new();
-  dict_methods = dict_new(); file_methods = dict_new();
+  dict_methods = dict_new(); file_methods = dict_new(); int_methods = dict_new(); float_methods = dict_new();
   rng_state ^= (uint64_t)now_secs() * 0x9E3779B97F4A7C15ULL; if (!rng_state) rng_state = 1;
   Dict *s = str_methods;
   regm(s, "upper", s_upper); regm(s, "lower", s_lower); regm(s, "swapcase", s_swapcase);
@@ -1214,10 +1231,33 @@ void methods_init(void) {
   regm(st, "intersection", st_intersection); regm(st, "difference", st_difference); regm(st, "symmetric_difference", st_symdiff);
   regm(st, "issubset", st_issubset); regm(st, "issuperset", st_issuperset); regm(st, "isdisjoint", st_isdisjoint);
   regm(st, "intersection_update", st_intersection_update); regm(st, "difference_update", st_difference_update);
+  bytes_methods_d = dict_new();
+  methods_late_init();
   Dict *f = file_methods;
   regm(f, "read", f_read); regm(f, "readline", f_readline); regm(f, "readlines", f_readlines);
   regm(f, "write", f_write); regm(f, "close", f_close); regm(f, "flush", f_flush);
 }
+
+/* _regmethod("str", "name", fn): let cpy code (lib/_prelude.cpy) add methods to builtin types */
+static Value bi_regmethod(ARGS) {
+  UNUSED; chk("_regmethod", n, 3, 3);
+  const char *tn = need_str(a[0], "type")->s; Str *nm = need_str(a[1], "name");
+  Dict *t = !strcmp(tn, "str") ? str_methods : !strcmp(tn, "list") ? list_methods : !strcmp(tn, "tuple") ? tuple_methods :
+            !strcmp(tn, "dict") ? dict_methods : !strcmp(tn, "set") ? set_methods : !strcmp(tn, "int") ? int_methods :
+            !strcmp(tn, "float") ? float_methods : !strcmp(tn, "file") ? file_methods : !strcmp(tn, "bytes") ? bytes_methods_d : NULL;
+  if (!t) throw_error("ValueError", "_regmethod: unknown type %s", tn);
+  dict_set_str(t, nm, a[2]);
+  return V_none();
+}
+Dict *builtin_methods_dict(Value v) {
+  switch (v.t) {
+  case T_STR: return str_methods; case T_LIST: return list_methods; case T_TUPLE: return tuple_methods;
+  case T_DICT: return dict_methods; case T_SET: return set_methods; case T_FILE: return file_methods;
+  case T_INT: case T_BOOL: case T_BIGINT: return int_methods; case T_FLOAT: return float_methods;
+  default: return NULL;
+  }
+}
+void methods_late_init(void) { reg_builtin("_regmethod", bi_regmethod); }
 
 /* attribute access on builtin type objects: str.lower, dict.fromkeys, ... */
 Value builtin_type_attr(const char *tname, Str *name) {
@@ -1230,6 +1270,8 @@ Value builtin_type_attr(const char *tname, Str *name) {
     t = dict_methods;
   }
   else if (!strcmp(tname, "set") || !strcmp(tname, "frozenset")) t = set_methods;
+  else if (!strcmp(tname, "int") || !strcmp(tname, "bool")) t = int_methods;
+  else if (!strcmp(tname, "float")) t = float_methods;
   if (!t) return V_undef();
   Value *f = dict_find_str(t, name);
   return f ? inc(*f) : V_undef();

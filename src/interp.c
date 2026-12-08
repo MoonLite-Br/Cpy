@@ -2220,6 +2220,9 @@ void interp_init(void) {
   C_BaseException = (Class *)dict_find_cstr(g_builtins, "BaseException")->o;
   g_globals = env_new_dict(NULL, NULL);
   Value mn = V_str("__main__"); dict_set_str(g_globals->vars, S_name, mn); decref(mn);
+  { Handler h; h.prev = g_handler; h.frame = g_frame; h.depth = g_depth; h.exc = V_none(); g_handler = &h;
+    if (setjmp(h.jb) == 0) { Value m = import_module(INTERN("_prelude")); decref(m); g_handler = h.prev; }
+    else { g_handler = h.prev; fprintf(stderr, "cpy: failed to load _prelude\n"); report_uncaught(h.exc); exit(1); } }
 }
 
 void eval_assign(Node *t, Value v, Env *env) { assign_target(t, v, env); }

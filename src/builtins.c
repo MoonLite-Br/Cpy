@@ -856,4 +856,5 @@ void builtins_init(void) {
     for (unsigned i = 0; i < sizeof om / sizeof om[0]; i++) { Value bv = new_builtin(om[i].n, om[i].f); dict_set_cstr(object_methods, om[i].n, bv); decref(bv); } }
   reg_builtin("globals", bi_globals); reg_builtin("vars", bi_globals); reg_builtin("help", bi_help);
   methods_init();
+  evalx_init();
 }
