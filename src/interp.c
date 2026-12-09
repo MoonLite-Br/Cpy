@@ -1831,6 +1831,16 @@ static int __attribute__((noinline)) exec_cold(Node *n, Env *env) {
       if (nb >= 16) throw_error("TypeError", "too many base classes");
       Value bv = eval(n->a->v[i], env);
       if (bv.t == T_INST) { decref(bv); continue; }   /* typing.Generic[T] and friends */
+      if (bv.t == T_BUILTIN) {
+        const char *bn = ((Builtin *)bv.o)->name;
+        if (!strcmp(bn, "list") || !strcmp(bn, "dict") || !strcmp(bn, "str") || !strcmp(bn, "int") || !strcmp(bn, "float") ||
+            !strcmp(bn, "tuple") || !strcmp(bn, "set") || !strcmp(bn, "frozenset") || !strcmp(bn, "bool")) {
+          Value m = import_module(INTERN("_builtin_bases")); char nm[32]; snprintf(nm, sizeof nm, "_%s_base", bn);
+          Value *c = dict_find_cstr(((Module *)m.o)->attrs, nm);
+          if (c && c->t == T_CLASS) { decref(bv); bv = inc(*c); }
+          decref(m);
+        }
+      }
       if (bv.t != T_CLASS) throw_error("TypeError", "bases must be classes, not %s", type_name(bv));
       bvals[nb] = bv; bases[nb] = (Class *)bv.o; nb++;
     }

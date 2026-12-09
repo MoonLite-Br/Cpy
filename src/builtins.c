@@ -257,6 +257,10 @@ static int isinstance_of(Value x, Value t) {
   }
   const char *nm = builtin_type_name(t);
   if (!nm) throw_error("TypeError", "isinstance() arg 2 must be a type or tuple of types");
+  if (x.t == T_INST) {
+    Class *c = ((Inst *)x.o)->cls;
+    for (int i = 0; i < c->nmro; i++) { Value *b = dict_find_cstr(c->mro[i]->attrs, "_cpy_base"); if (b && b->t == T_STR && !strcmp(((Str *)b->o)->s, nm)) return 1; }
+  }
   if (!strcmp(nm, "int")) return x.t == T_INT || x.t == T_BOOL || x.t == T_BIGINT;
   if (!strcmp(nm, "float")) return x.t == T_FLOAT;
   if (!strcmp(nm, "str")) return x.t == T_STR;
@@ -790,6 +794,11 @@ static Value bi_issubclass(ARGS) {
   if (a[0].t != T_CLASS) throw_error("TypeError", "issubclass() arg 1 must be a class");
   Class *c = (Class *)a[0].o;
   if (a[1].t == T_TUPLE) { List *l = (List *)a[1].o; for (int i = 0; i < l->len; i++) if (l->items[i].t == T_CLASS && class_is_subclass(c, (Class *)l->items[i].o)) return V_bool(1); return V_bool(0); }
+  if (a[1].t == T_BUILTIN) {
+    const char *nm = builtin_type_name(a[1]);
+    if (nm) for (int i = 0; i < c->nmro; i++) { Value *b = dict_find_cstr(c->mro[i]->attrs, "_cpy_base"); if (b && b->t == T_STR && !strcmp(((Str *)b->o)->s, nm)) return V_bool(1); }
+    return V_bool(0);
+  }
   if (a[1].t != T_CLASS) throw_error("TypeError", "issubclass() arg 2 must be a class");
   Class *b = (Class *)a[1].o;
   if (!b->base && b->nmro == 1 && !strcmp(b->name->s, "object")) return V_bool(1);
