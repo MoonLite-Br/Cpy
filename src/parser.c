@@ -125,7 +125,13 @@ static Node *parse_fstring(Token *t) {
     }
     fm->a = parse_expr_string(s + i + 1, (dbg ? e2 - 1 : eend) - (i + 1), t->line);
     fm->op = conv;
-    if (colon >= 0) fm->s = intern(s + colon + 1, j - colon - 1);
+    if (colon >= 0) {
+      fm->s = intern(s + colon + 1, j - colon - 1);
+      if (memchr(s + colon + 1, '{', j - colon - 1)) {
+        Token st = *t; st.text = xmalloc(j - colon); memcpy(st.text, s + colon + 1, j - colon - 1); st.text[j - colon - 1] = 0; st.len = j - colon - 1; st.raw = 1;
+        fm->b = parse_fstring(&st);
+      }
+    }
     nv_push(&parts, fm);
     i = j;
   }

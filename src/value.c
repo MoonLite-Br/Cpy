@@ -886,6 +886,12 @@ static Value pad_str(const char *body, int len, int width, char fill, char align
 }
 
 Value format_value(Value v, const char *spec) {
+  if (v.t == T_INST && spec && *spec) {
+    Value sp = V_str(spec), out;
+    if (call_dunder(v, "__format__", &sp, 1, &out)) { decref(sp); return out; }
+    decref(sp);
+    throw_error("TypeError", "unsupported format string passed to %s.__format__", type_name(v));
+  }
   if (!spec || !*spec) { Str *s = val_str(v); return V_obj(s, T_STR); }
   char fill = ' ', align = 0, sign = '-', type = 0; int zero = 0, width = 0, prec = -1, comma = 0;
   const char *p = spec;
@@ -961,13 +967,32 @@ Value str_percent(Str *fmt, Value args) {
     if (i >= fmt->len) { free(b.p); throw_error("ValueError", "incomplete format"); }
     if (s[i] == '%') { buf_addc(&b, '%'); continue; }
     char flags[8]; int nf = 0; int width = -1, prec = -1;
+    Value keyed = V_undef(); int haskey = 0;
+    if (s[i] == '(') {
+      int e = i + 1, dep = 1; while (e < fmt->len && dep) { if (s[e] == '(') dep++; else if (s[e] == ')') dep--; e++; }
+      if (dep) { free(b.p); throw_error("ValueError", "incomplete format key"); }
+      if (args.t != T_DICT) { free(b.p); throw_error("TypeError", "format requires a mapping"); }
+      Value kv = V_strn(s + i + 1, e - i - 2); Value *fv = dict_find((Dict *)args.o, kv);
+      if (!fv) { free(b.p); throw_keyerror(kv); }
+      decref(kv); keyed = *fv; haskey = 1; i = e;
+    }
     while (i < fmt->len && strchr("-+ 0#", s[i]) && nf < 7) flags[nf++] = s[i++];
+    if (i < fmt->len && s[i] == '*') {
+      if (ai >= argc || !IS_INTV(argv[ai])) { free(b.p); throw_error("TypeError", "* wants int"); }
+      width = (int)argv[ai++].i; i++;
+      if (width < 0) { width = -width; if (nf < 7) flags[nf++] = '-'; }
+    }
     flags[nf] = 0;
     if (i < fmt->len && isdigit((unsigned char)s[i])) { width = 0; while (isdigit((unsigned char)s[i])) width = width * 10 + (s[i++] - '0'); }
-    if (i < fmt->len && s[i] == '.') { i++; prec = 0; while (isdigit((unsigned char)s[i])) prec = prec * 10 + (s[i++] - '0'); }
+    if (i < fmt->len && s[i] == '.') {
+      i++; prec = 0;
+      if (s[i] == '*') { if (ai >= argc || !IS_INTV(argv[ai])) { free(b.p); throw_error("TypeError", "* wants int"); } prec = (int)argv[ai++].i; i++; }
+      else while (isdigit((unsigned char)s[i])) prec = prec * 10 + (s[i++] - '0');
+    }
+    flags[nf] = 0;
     char t = s[i];
-    if (ai >= argc) { free(b.p); throw_error("TypeError", "not enough arguments for format string"); }
-    Value a = argv[ai++];
+    if (!haskey && ai >= argc) { free(b.p); throw_error("TypeError", "not enough arguments for format string"); }
+    Value a = haskey ? keyed : argv[ai++];
     int left = strchr(flags, '-') != NULL;
     char tmp[64], f[32];
     if (t == 's' || t == 'r') {

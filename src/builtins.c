@@ -360,6 +360,13 @@ static Value bi_round(ARGS) {
     return V_int((int64_t)nearbyint(d));
   }
   int64_t nd = need_int(a[1], "ndigits");
+  if ((x.t == T_INT || x.t == T_BOOL) && nd < 0) {
+    if (nd < -18) return V_int(0);
+    int64_t m = 1; for (int k = 0; k < -nd; k++) m *= 10;
+    int64_t q = x.i / m, r = x.i % m; if (r < 0) { r += m; q -= 1; }
+    if (r * 2 > m || (r * 2 == m && (q & 1))) q += 1;
+    return V_int(q * m);
+  }
   if (x.t == T_INT || x.t == T_BOOL) return V_int(x.i);
   if (x.t == T_BIGINT) return inc(x);
   double d = need_num(x, "round()");
@@ -645,6 +652,7 @@ static Value bi_callable(ARGS) {
 static Value bi_hash(ARGS) {
   UNUSED; chk("hash", n, 1, 1);
   if (a[0].t == T_INT || a[0].t == T_BOOL) return V_int(a[0].i);
+  if (a[0].t == T_FLOAT && a[0].d == floor(a[0].d) && fabs(a[0].d) < 9.2e18) return V_int((int64_t)a[0].d);
   return V_int((int64_t)val_hash(a[0]));
 }
 static Value bi_id(ARGS) { UNUSED; chk("id", n, 1, 1); return V_int(IS_OBJ(a[0]) ? (int64_t)(uintptr_t)a[0].o : a[0].i); }
@@ -791,6 +799,13 @@ static Value bi_ordereddict(ARGS) { return dict_kind(DK_ORDERED, V_none(), a, n,
 
 static Value bi_issubclass(ARGS) {
   UNUSED; chk("issubclass", n, 2, 2);
+  if (a[0].t == T_BUILTIN) {
+    const char *n0 = builtin_type_name(a[0]);
+    if (!n0) throw_error("TypeError", "issubclass() arg 1 must be a class");
+    const char *n1 = a[1].t == T_BUILTIN ? builtin_type_name(a[1]) : (a[1].t == T_CLASS ? ((Class *)a[1].o)->name->s : NULL);
+    if (!n1) return V_bool(0);
+    return V_bool(!strcmp(n0, n1) || !strcmp(n1, "object") || (!strcmp(n0, "bool") && !strcmp(n1, "int")));
+  }
   if (a[0].t != T_CLASS) throw_error("TypeError", "issubclass() arg 1 must be a class");
   Class *c = (Class *)a[0].o;
   if (a[1].t == T_TUPLE) { List *l = (List *)a[1].o; for (int i = 0; i < l->len; i++) if (l->items[i].t == T_CLASS && class_is_subclass(c, (Class *)l->items[i].o)) return V_bool(1); return V_bool(0); }

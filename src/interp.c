@@ -579,6 +579,8 @@ Value binop(int op, Value a, Value b) {
     if (a.t == T_INST && call_dunder(a, dunders[op], &b, 1, &out)) return out;
     if (b.t == T_INST && call_dunder(b, rdunders[op], &a, 1, &out)) return out;
   }
+  if (op == OP_ADD && (a.t == T_STR || a.t == T_LIST || a.t == T_TUPLE) && a.t != b.t)
+    throw_error("TypeError", "can only concatenate %s (not \"%s\") to %s", type_name(a), type_name(b), type_name(a));
   throw_error("TypeError", "unsupported operand type(s) for %s: '%s' and '%s'", op_name(op), type_name(a), type_name(b));
 }
 
@@ -1407,7 +1409,10 @@ static Value __attribute__((noinline)) eval_cold(Node *n, Env *env) {
       Value v = eval(p->a, env);
       if (p->op == 'r') { Str *r = val_repr(v); decref(v); v = V_obj(r, T_STR); }
       else if (p->op == 's') { Str *r = val_str(v); decref(v); v = V_obj(r, T_STR); }
-      Value f = format_value(v, p->s ? p->s->s : NULL);
+      Value spv = V_undef(); const char *spec = p->s ? p->s->s : NULL;
+      if (p->b) { spv = eval(p->b, env); spec = ((Str *)spv.o)->s; }
+      Value f = format_value(v, spec);
+      if (p->b) decref(spv);
       buf_add(&b, ((Str *)f.o)->s, ((Str *)f.o)->len);
       decref(f); decref(v);
     }
@@ -2083,7 +2088,7 @@ Value import_module(Str *name) {
   if (!src) {
     for (int i = 0; g_stdlib[i].name; i++) if (!strcmp(g_stdlib[i].name, name->s)) { src = xstrdup(g_stdlib[i].src); snprintf(path, sizeof path, "<stdlib:%s>", name->s); fname = path; break; }
   }
-  if (!src) { decref(parent); throw_error("ImportError", "No module named '%s'", name->s); }
+  if (!src) { decref(parent); throw_error("ModuleNotFoundError", "No module named '%s'", name->s); }
   Env *menv = env_new_dict(NULL, NULL);
   { Value nm = V_str(name->s); dict_set_str(menv->vars, S_name, nm); decref(nm);
     Value fv = V_str(fname); dict_set_cstr(menv->vars, "__file__", fv); decref(fv);
@@ -2173,7 +2178,11 @@ static const char *PRELUDE =
   "class PythonFinalizationError(RuntimeError): pass\n"
   "class ImportError(Exception):\n"
   "    def __init__(self, *args, name=None, path=None):\n        self.args = args\n        self.name = name\n        self.path = path\n        self.msg = args[0] if args else None\n"
-  "class ModuleNotFoundError(ImportError): pass\n"
+  "class ModuleNotFoundError(ImportError):\n"
+  "    def __init__(self, *args, name=None, path=None):\n"
+  "        ImportError.__init__(self, *args, name=name, path=path)\n"
+  "        if name is None and args and isinstance(args[0], str) and args[0].startswith(\"No module named '\"):\n"
+  "            self.name = args[0][17:-1]\n"
   "class SyntaxError(Exception):\n"
   "    def __init__(self, *args):\n"
   "        self.args = args\n"
