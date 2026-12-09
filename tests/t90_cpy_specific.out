@@ -15,7 +15,7 @@ ZeroDivisionError: division by zero
 IndexError: list index out of range
 KeyError: 'k'
 NameError: name 'nope' is not defined
-TypeError: unsupported operand type(s) for +: 'str' and 'int'
+TypeError: can only concatenate str (not "int") to str
 TypeError: object of type 'int' has no len()
 ValueError: invalid literal for int() with base 10: 'x'
 AttributeError: 'int' object has no attribute 'foo'
