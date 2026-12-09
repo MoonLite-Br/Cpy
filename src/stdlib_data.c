@@ -230,6 +230,16 @@ const struct StdlibEntry g_stdlib[] = {
 "    _regmethod('int', _n, _f)\n"
 "for _n, _f in (('is_integer', _f_is_integer), ('as_integer_ratio', _f_as_integer_ratio), ('conjugate', _f_conjugate)):\n"
 "    _regmethod('float', _n, _f)\n"
+"\n"
+"# ---------------------------------------------------------------- misc builtins\n"
+"class _NotImplementedType:\n"
+"    def __repr__(self):\n"
+"        return 'NotImplemented'\n"
+"    def __bool__(self):\n"
+"        return True\n"
+"NotImplemented = _NotImplementedType()\n"
+"_regbuiltin('NotImplemented', NotImplemented)\n"
+"_regbuiltin('__debug__', True)\n"
 },
 {"abc",
 "# abc - metaclass-free ABC: abstract checking via __init_subclass__ + __new__\n"
@@ -540,6 +550,12 @@ const struct StdlibEntry g_stdlib[] = {
 "    a.insert(bisect_right(a, x if key is None else key(x), lo, hi, key), x)\n"
 "\n"
 "insort = insort_right\n"
+},
+{"builtins",
+"_d = _builtins_dict()\n"
+"_g = globals()\n"
+"for _k in _d:\n"
+"    _g[_k] = _d[_k]\n"
 },
 {"calendar",
 "# lib/calendar.cpy - pure-cpy calendar module (text calendars; HTMLCalendar omitted)\n"

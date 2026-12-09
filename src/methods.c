@@ -331,11 +331,17 @@ static Value s_zfill(ARGS) {
   return buf_to_str(&b);
 }
 static Value s_splitlines(ARGS) {
-  UNUSED; Str *s = SELF; List *out = list_new(0); int i = 0;
+  (void)kw; chk("splitlines", n, 1, 2);
+  int keep = 0;
+  if (n > 1) keep = val_truthy(a[1]);
+  else if (kw) { Value *k = kwget(kw, "keepends"); if (k) keep = val_truthy(*k); }
+  Str *s = SELF; List *out = list_new(0); int i = 0;
   while (i < s->len) {
     int j = i; while (j < s->len && s->s[j] != '\n' && s->s[j] != '\r') j++;
-    list_append_own(out, V_strn(s->s + i, j - i));
+    int e = j;
     if (j < s->len && s->s[j] == '\r' && j + 1 < s->len && s->s[j + 1] == '\n') j++;
+    if (e < s->len) e = j + 1;  /* include terminator */
+    list_append_own(out, V_strn(s->s + i, (keep ? e : (j < s->len ? (s->s[j]=='\n' && j>i && s->s[j-1]=='\r' ? j-1 : j) : j)) - i));
     i = j + 1;
   }
   return V_obj(out, T_LIST);
@@ -1107,6 +1113,20 @@ void set_sys_argv(int argc, char **argv) {
   for (int i = 0; i < argc; i++) list_append_own(l, V_str(argv[i]));
   g_argv = V_obj(l, T_LIST);
 }
+static Value sys_exc_info(ARGS) {
+  UNUSED; chk("exc_info", n, 0, 0);
+  for (Frame *f = g_frame; f; f = f->prev) {
+    if (f->exc.t == T_INST) {
+      List *l = list_new(3); l->h.type = T_TUPLE;
+      list_append(l, V_obj(((Inst *)f->exc.o)->cls, T_CLASS)); list_append(l, f->exc); list_append(l, V_none());
+      return V_obj(l, T_TUPLE);
+    }
+  }
+  List *l = list_new(3); l->h.type = T_TUPLE;
+  list_append(l, V_none()); list_append(l, V_none()); list_append(l, V_none());
+  return V_obj(l, T_TUPLE);
+}
+static Value bi_builtins_dict(ARGS) { UNUSED; oinc(g_builtins); return V_obj(g_builtins, T_DICT); }
 static Value sys_exit(ARGS) {
   UNUSED; chk("exit", n, 0, 1);
   Value *c = dict_find_cstr(g_builtins, "SystemExit");
@@ -1163,7 +1183,7 @@ Value builtin_module(const char *name) {
   }
   if (!strcmp(name, "sys")) {
     Value m = make_mod("sys");
-    mod_fn(m, "exit", sys_exit);
+    mod_fn(m, "exit", sys_exit); mod_fn(m, "exc_info", sys_exc_info);
     if (g_argv.t == T_LIST) mod_val(m, "argv", inc(g_argv)); else mod_val(m, "argv", V_list_new());
     mod_val(m, "stdout", make_file(stdout)); mod_val(m, "stderr", make_file(stderr)); mod_val(m, "stdin", make_file(stdin));
     mod_val(m, "version", V_str("cpy " CPY_VERSION)); mod_val(m, "maxsize", V_int(INT64_MAX));
@@ -1257,7 +1277,7 @@ Dict *builtin_methods_dict(Value v) {
   default: return NULL;
   }
 }
-void methods_late_init(void) { reg_builtin("_regmethod", bi_regmethod); }
+void methods_late_init(void) { reg_builtin("_regmethod", bi_regmethod); reg_builtin("_builtins_dict", bi_builtins_dict); }
 
 /* attribute access on builtin type objects: str.lower, dict.fromkeys, ... */
 Value builtin_type_attr(const char *tname, Str *name) {

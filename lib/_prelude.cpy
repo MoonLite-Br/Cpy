@@ -226,3 +226,13 @@ for _n, _f in (('bit_length', _i_bit_length), ('bit_count', _i_bit_count), ('con
     _regmethod('int', _n, _f)
 for _n, _f in (('is_integer', _f_is_integer), ('as_integer_ratio', _f_as_integer_ratio), ('conjugate', _f_conjugate)):
     _regmethod('float', _n, _f)
+
+# ---------------------------------------------------------------- misc builtins
+class _NotImplementedType:
+    def __repr__(self):
+        return 'NotImplemented'
+    def __bool__(self):
+        return True
+NotImplemented = _NotImplementedType()
+_regbuiltin('NotImplemented', NotImplemented)
+_regbuiltin('__debug__', True)

@@ -378,6 +378,11 @@ static Node *parse_subscript(Node *obj) {
     if (!is_op(":") && !is_op("]")) hi = parse_test();
     if (accept_op(":")) { if (!is_op("]")) st = parse_test(); }
   }
+  if (!is_slice && lo && is_op(",")) {
+    NodeVec tv = {0}; nv_push(&tv, lo);
+    while (accept_op(",")) { if (is_op("]")) break; nv_push(&tv, parse_test()); }
+    Node *tn = new_node(N_TUPLE, line); tn->v = tv.v; tn->nv = tv.n; lo = tn;
+  }
   expect_op("]");
   Node *n = new_node(N_INDEX, line); n->a = obj;
   if (is_slice) { Node *s = new_node(N_SLICE, line); s->a = lo; s->b = hi; s->c = st; n->b = s; }
