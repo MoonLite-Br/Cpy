@@ -1075,6 +1075,11 @@ static void store_dynamic(Str *s, Value v, Env *env) {
   if (env->vars) dict_set_str(env->vars, s, v);
 }
 
+static const char *func_qname(Func *f) {
+  static char qb[256];
+  if (f->owner) { snprintf(qb, sizeof qb, "%s.%s", f->owner->name->s, f->name->s); return qb; }
+  return f->name->s;
+}
 static void throw_missing(const char *fname, Str **names, int cnt, const char *what) {
   char list[512]; list[0] = 0; int len = 0;
   for (int i = 0; i < cnt; i++) {
@@ -1100,15 +1105,15 @@ static Value call_func(Func *f, Value *args, int n, Kw *kw) {
         Value d = f->defaults[i];
         if (d.t == T_UNDEF) missing[nm++] = fd->params[i]; else sl[i] = inc(d);
       }
-      if (nm) { odec(e); throw_missing(f->name->s, missing, nm, "positional"); }
+      if (nm) { odec(e); throw_missing(func_qname(f), missing, nm, "positional"); }
     }
     if (star >= 0) { List *l = list_new(0); l->h.type = T_TUPLE; sl[star] = V_obj(l, T_TUPLE); }
   } else {
     if (n > nn && star < 0) {
       int nd = 0; for (int i = 0; i < nn; i++) if (f->defaults[i].t != T_UNDEF) nd++;
       odec(e);
-      if (nd) throw_error("TypeError", "%s() takes from %d to %d positional arguments but %d %s given", f->name->s, nn - nd, nn, n, n == 1 ? "was" : "were");
-      throw_error("TypeError", "%s() takes %d positional argument%s but %d %s given", f->name->s, nn, nn == 1 ? "" : "s", n, n == 1 ? "was" : "were");
+      if (nd) throw_error("TypeError", "%s() takes from %d to %d positional arguments but %d %s given", func_qname(f), nn - nd, nn, n, n == 1 ? "was" : "were");
+      throw_error("TypeError", "%s() takes %d positional argument%s but %d %s given", func_qname(f), nn, nn == 1 ? "" : "s", n, n == 1 ? "was" : "were");
     }
     for (int i = 0; i < n && i < nn; i++) sl[i] = inc(args[i]);
     if (star >= 0) {
@@ -1126,7 +1131,7 @@ static Value call_func(Func *f, Value *args, int n, Kw *kw) {
       if (p < 0) {
         if (kwd) { dict_set_str(kwd, kw->names[j], kw->vals[j]); continue; }
         const char *nm = kw->names[j]->s; odec(e);
-        throw_error("TypeError", "%s() got an unexpected keyword argument '%s'", f->name->s, nm);
+        throw_error("TypeError", "%s() got an unexpected keyword argument '%s'", func_qname(f), nm);
       }
       if (sl[p].t != T_UNDEF) { const char *nm = kw->names[j]->s; odec(e); throw_error("TypeError", "%s() got multiple values for argument '%s'", f->name->s, nm); }
       sl[p] = inc(kw->vals[j]);
@@ -1135,14 +1140,14 @@ static Value call_func(Func *f, Value *args, int n, Kw *kw) {
     for (int i = 0; i < nn; i++) if (sl[i].t == T_UNDEF) {
       if (f->defaults[i].t != T_UNDEF) sl[i] = inc(f->defaults[i]); else missing[nm++] = fd->params[i];
     }
-    if (nm) { odec(e); throw_missing(f->name->s, missing, nm, "positional"); }
+    if (nm) { odec(e); throw_missing(func_qname(f), missing, nm, "positional"); }
     for (int i = 0; i < nko; i++) {
       int p = ko0 + i;
       if (sl[p].t == T_UNDEF) {
         if (f->defaults[p].t != T_UNDEF) sl[p] = inc(f->defaults[p]); else missing[nm++] = fd->params[p];
       }
     }
-    if (nm) { odec(e); throw_missing(f->name->s, missing, nm, "keyword-only"); }
+    if (nm) { odec(e); throw_missing(func_qname(f), missing, nm, "keyword-only"); }
   }
 
   if (fd->is_gen || fd->is_async) return make_generator(f, e);
@@ -1979,7 +1984,13 @@ static int __attribute__((noinline)) exec_cold(Node *n, Env *env) {
     if (env->is_class && n->a->k == N_NAME) {
       Value *ann = dict_find_cstr(env->vars, "__annotations__");
       if (!ann) { Value d = V_obj(dict_new(), T_DICT); dict_set_cstr(env->vars, "__annotations__", d); decref(d); ann = dict_find_cstr(env->vars, "__annotations__"); }
-      dict_set((Dict *)ann->o, V_obj(n->a->s, T_STR), V_none());
+      Value av = V_none();
+      if (n->c) {
+        Handler h; h.prev = g_handler; h.frame = g_frame; h.depth = g_depth; h.exc = V_none(); g_handler = &h;
+        if (setjmp(h.jb) == 0) { av = eval(n->c, env); g_handler = h.prev; }
+        else { g_handler = h.prev; g_frame = h.frame; g_depth = h.depth; decref(h.exc); av = V_none(); }
+      }
+      dict_set((Dict *)ann->o, V_obj(n->a->s, T_STR), av); decref(av);
     }
     if (n->b) {
       Value v = eval(n->b, env);

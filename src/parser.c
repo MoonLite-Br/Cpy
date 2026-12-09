@@ -610,8 +610,8 @@ static Node *parse_expr_stmt(void) {
     Node *n = new_node(N_AUG, line); n->op = ao; n->a = first; n->b = parse_testlist(); return n;
   }
   if (is_op(":") && (first->k == N_NAME || first->k == N_ATTR)) { /* variable annotation: x: int = 5 */
-    P++; parse_test();
-    Node *an = new_node(N_ANNASSIGN, line); an->a = first;
+    P++; Node *ann = parse_test();
+    Node *an = new_node(N_ANNASSIGN, line); an->a = first; an->c = ann;
     if (accept_op("=")) an->b = is_kw("yield") ? parse_yield() : parse_testlist();
     return an;
   }
