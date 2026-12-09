@@ -441,7 +441,7 @@ static Node *parse_atom(void) {
   case TK_STR: case TK_FSTR: {
     NodeVec parts = {0};
     Buf lit; buf_init(&lit);
-    int saw_fmt = 0;
+    int saw_fmt = 0, is_bytes = tok()->k == TK_STR && tok()->i == 1;
     while (tok()->k == TK_STR || tok()->k == TK_FSTR) {
       if (tok()->k == TK_STR) {
         buf_add(&lit, tok()->text, tok()->len);
@@ -464,6 +464,11 @@ static Node *parse_atom(void) {
     free(lit.p);
     if (!saw_fmt) {
       Node *only = parts.v[0]; free(parts.v);
+      if (is_bytes) {
+        Node *c = new_node(N_CALL, line); c->a = mk_name(intern("_bytes_lit", 10), line);
+        c->v = xmalloc(sizeof(Node *)); c->v[0] = only; c->nv = 1; c->v2 = NULL; c->nv2 = 0; c->names = NULL;
+        return c;
+      }
       return only;
     }
     Node *n = new_node(N_FSTR, line); n->v = parts.v; n->nv = parts.n; return n;

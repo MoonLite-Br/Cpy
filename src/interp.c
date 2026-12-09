@@ -687,7 +687,12 @@ static int64_t norm_index(int64_t i, int64_t len, const char *what) {
   return i;
 }
 
+static int is_slice_inst(Value v, Value *lo, Value *hi, Value *st);
+static Value slice_get(Value o, Value lo, Value hi, Value st);
 Value index_get(Value o, Value i) {
+  { Value slo, shi, sst;
+    if (i.t == T_INST && (o.t == T_LIST || o.t == T_TUPLE || o.t == T_STR || o.t == T_RANGE) && is_slice_inst(i, &slo, &shi, &sst))
+      return slice_get(o, slo, shi, sst); }
   switch (o.t) {
   case T_LIST: case T_TUPLE: {
     List *l = (List *)o.o;
@@ -760,8 +765,27 @@ static void slice_bounds(int64_t len, Value lo, Value hi, Value st, int64_t *sta
   *start = a; *step = s;
 }
 
+static Value make_slice(Value lo, Value hi, Value st) {
+  Value *c = dict_find_cstr(g_builtins, "slice");
+  Value args[3] = {lo, hi, st};
+  return call_value(*c, args, 3, NULL);
+}
+static int is_slice_inst(Value v, Value *lo, Value *hi, Value *st) {
+  if (v.t != T_INST || strcmp(((Inst *)v.o)->cls->name->s, "slice")) return 0;
+  Dict *d = ((Inst *)v.o)->attrs;
+  Value *a = dict_find_cstr(d, "start"), *b = dict_find_cstr(d, "stop"), *c = dict_find_cstr(d, "step");
+  *lo = a ? *a : V_none(); *hi = b ? *b : V_none(); *st = c ? *c : V_none();
+  return 1;
+}
+static Value slice_get(Value o, Value lo, Value hi, Value st);
 static Value slice_get(Value o, Value lo, Value hi, Value st) {
   int64_t start, step, count;
+  if (o.t == T_INST) {
+    Value sl = make_slice(lo, hi, st), out;
+    if (call_dunder(o, "__getitem__", &sl, 1, &out)) { decref(sl); return out; }
+    decref(sl);
+    throw_error("TypeError", "'%s' object is not subscriptable", type_name(o));
+  }
   if (o.t == T_LIST || o.t == T_TUPLE) {
     List *l = (List *)o.o;
     slice_bounds(l->len, lo, hi, st, &start, &step, &count);
@@ -793,6 +817,15 @@ static Value slice_get(Value o, Value lo, Value hi, Value st) {
 
 /* replace list[lo:hi] with the items of `v` (v may be NULL to delete) */
 static void slice_replace(Value o, Value lo, Value hi, Value st, Value *v) {
+  if (o.t == T_INST) {
+    Value sl = make_slice(lo, hi, st), out;
+    int ok;
+    if (v) { Value args[2] = {sl, *v}; ok = call_dunder(o, "__setitem__", args, 2, &out); }
+    else ok = call_dunder(o, "__delitem__", &sl, 1, &out);
+    decref(sl);
+    if (!ok) throw_error("TypeError", "'%s' object does not support slice assignment", type_name(o));
+    decref(out); return;
+  }
   if (o.t != T_LIST) throw_error("TypeError", "'%s' object does not support slice assignment", type_name(o));
   List *l = (List *)o.o; int64_t start, step, count;
   slice_bounds(l->len, lo, hi, st, &start, &step, &count);

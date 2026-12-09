@@ -12,7 +12,7 @@ static Token mk(TokKind k, int line) {
   Token t; memset(&t, 0, sizeof t); t.k = k; t.line = line; return t;
 }
 
-static void utf8_put(Buf *b, unsigned cp) {
+void utf8_put(Buf *b, unsigned cp) {
   if (cp < 0x80) buf_addc(b, (char)cp);
   else if (cp < 0x800) { buf_addc(b, (char)(0xC0 | (cp >> 6))); buf_addc(b, (char)(0x80 | (cp & 0x3F))); }
   else if (cp < 0x10000) { buf_addc(b, (char)(0xE0 | (cp >> 12))); buf_addc(b, (char)(0x80 | ((cp >> 6) & 0x3F))); buf_addc(b, (char)(0x80 | (cp & 0x3F))); }
@@ -34,7 +34,12 @@ char *decode_escapes(const char *s, int len, int *outlen) {
     case 'n': buf_addc(&b, '\n'); break;
     case 't': buf_addc(&b, '\t'); break;
     case 'r': buf_addc(&b, '\r'); break;
-    case '0': buf_addc(&b, '\0'); break;
+    case '0': case '1': case '2': case '3': case '4': case '5': case '6': case '7': {
+      unsigned v = c - '0'; int k = 0;
+      while (k < 2 && i + 1 < len && s[i + 1] >= '0' && s[i + 1] <= '7') { v = v * 8 + (s[++i] - '0'); k++; }
+      if (v == 0) buf_addc(&b, '\0'); else utf8_put(&b, v);
+      break;
+    }
     case 'a': buf_addc(&b, '\a'); break;
     case 'b': buf_addc(&b, '\b'); break;
     case 'f': buf_addc(&b, '\f'); break;
@@ -44,7 +49,7 @@ char *decode_escapes(const char *s, int len, int *outlen) {
     case '"': buf_addc(&b, '"'); break;
     case '\n': break;
     case 'x': {
-      if (i + 2 < len + 0 && hexv(s[i + 1]) >= 0 && hexv(s[i + 2]) >= 0) { buf_addc(&b, (char)(hexv(s[i + 1]) * 16 + hexv(s[i + 2]))); i += 2; }
+      if (i + 2 < len + 0 && hexv(s[i + 1]) >= 0 && hexv(s[i + 2]) >= 0) { utf8_put(&b, (unsigned)(hexv(s[i + 1]) * 16 + hexv(s[i + 2]))); i += 2; }
       else { buf_addc(&b, '\\'); buf_addc(&b, 'x'); }
       break;
     }
@@ -107,12 +112,12 @@ Token *lex(const char *src, const char *file, int *ntok) {
     }
     last_nl = 0;
     /* string with optional prefix */
-    int pi = i, raw = 0, isf = 0;
+    int pi = i, raw = 0, isf = 0, isb = 0;
     if (is_id_start(c)) {
       int k = i;
       while (k < i + 2 && (src[k] == 'r' || src[k] == 'R' || src[k] == 'f' || src[k] == 'F' || src[k] == 'b' || src[k] == 'B' || src[k] == 'u' || src[k] == 'U')) k++;
       if (k > i && (src[k] == '"' || src[k] == '\'')) {
-        for (int m = i; m < k; m++) { if (src[m] == 'r' || src[m] == 'R') raw = 1; if (src[m] == 'f' || src[m] == 'F') isf = 1; }
+        for (int m = i; m < k; m++) { if (src[m] == 'r' || src[m] == 'R') raw = 1; if (src[m] == 'f' || src[m] == 'F') isf = 1; if (src[m] == 'b' || src[m] == 'B') isb = 1; }
         pi = k;
         goto do_string;
       }
@@ -136,7 +141,7 @@ Token *lex(const char *src, const char *file, int *ntok) {
       }
       int slen = j - sstart;
       Token t = mk(isf ? TK_FSTR : TK_STR, start_line);
-      t.raw = raw;
+      t.raw = raw; t.i = isb;
       if (isf || raw) { t.text = xmalloc(slen + 1); memcpy(t.text, src + sstart, slen); t.text[slen] = 0; t.len = slen; }
       else { t.text = decode_escapes(src + sstart, slen, &t.len); }
       tv_push(&tv, t);

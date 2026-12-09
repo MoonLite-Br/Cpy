@@ -187,7 +187,47 @@ static Value bi_dir(ARGS) {
   Value r = sorted_list(uv, V_none(), 0); decref(uv);
   return r;
 }
+/* bytes support: a "latin-1 str" holds one byte per code point (0..255) */
+static Value bi_str_to_l1(ARGS) {
+  UNUSED; chk("_str_to_l1", n, 1, 1);
+  Str *s = need_str(a[0], "s"); Buf b; buf_init(&b);
+  for (int i = 0; i < s->len; i++) utf8_put(&b, (unsigned char)s->s[i]);
+  if (!b.p) buf_add(&b, "", 0);
+  Value r = V_strn(b.p, b.len); free(b.p); return r;
+}
+static int utf8_valid(const unsigned char *p, int len) {
+  int i = 0;
+  while (i < len) {
+    unsigned c = p[i];
+    if (c < 0x80) { i++; continue; }
+    int k; unsigned lo = 0x80, hi = 0xBF;
+    if (c >= 0xC2 && c <= 0xDF) k = 1;
+    else if (c >= 0xE0 && c <= 0xEF) { k = 2; if (c == 0xE0) lo = 0xA0; if (c == 0xED) hi = 0x9F; }
+    else if (c >= 0xF0 && c <= 0xF4) { k = 3; if (c == 0xF0) lo = 0x90; if (c == 0xF4) hi = 0x8F; }
+    else return 0;
+    if (i + k >= len + 0 && i + k > len - 1 + 0) { if (i + k > len - 1 + 0 && i + k >= len) return 0; }
+    if (p[i + 1] < lo || p[i + 1] > hi) return 0;
+    for (int j = 2; j <= k; j++) if (p[i + j] < 0x80 || p[i + j] > 0xBF) return 0;
+    i += k + 1;
+  }
+  return 1;
+}
+static Value bi_l1_to_str(ARGS) {
+  UNUSED; chk("_l1_to_str", n, 1, 1);
+  Str *s = need_str(a[0], "s");
+  unsigned char *raw = xmalloc(s->len + 1); int m = 0;
+  for (int i = 0; i < s->len; ) {
+    unsigned char c = (unsigned char)s->s[i];
+    if (c < 0x80) { raw[m++] = c; i++; }
+    else if ((c & 0xE0) == 0xC0 && i + 1 < s->len) { raw[m++] = (unsigned char)(((c & 0x1F) << 6) | (s->s[i + 1] & 0x3F)); i += 2; }
+    else { free(raw); return V_none(); }
+  }
+  if (!utf8_valid(raw, m)) { free(raw); return V_none(); }
+  raw[m] = 0;
+  Value r = V_strn((char *)raw, m); free(raw); return r;
+}
 void evalx_init(void) {
+  reg_builtin("_str_to_l1", bi_str_to_l1); reg_builtin("_l1_to_str", bi_l1_to_str);
   reg_builtin("dir", bi_dir); reg_builtin("_regbuiltin", bi_regbuiltin);
   reg_builtin("eval", bi_eval); reg_builtin("exec", bi_exec); reg_builtin("_syntax_check", bi_syntax_check);
   reg_builtin("locals", bi_locals); reg_builtin("globals", bi_globals_live); reg_builtin("vars", bi_vars);

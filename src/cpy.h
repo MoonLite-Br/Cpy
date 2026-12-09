@@ -374,6 +374,7 @@ int try_get_attr(Value o, Str *name, Value *out);
 Value make_file(FILE *fp);
 void methods_init(void);
 void evalx_init(void);
+void utf8_put(Buf *b, unsigned cp);
 void reg_builtin(const char *name, BuiltinFn fn);
 Value new_builtin(const char *name, BuiltinFn fn);
 
