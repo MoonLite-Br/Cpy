@@ -93,6 +93,14 @@ const struct StdlibEntry g_stdlib[] = {
 "_set_base = _make('set', set)\n"
 "_frozenset_base = _make('frozenset', frozenset)\n"
 "_bool_base = _make('bool', bool)\n"
+"\n"
+"class _TypeBase:\n"
+"    def __new__(mcs, name, bases, ns, **kw):\n"
+"        return _make_class(mcs, name, bases, ns)\n"
+"    def __init__(cls, name, bases, ns, **kw):\n"
+"        pass\n"
+"    def __call__(cls, *a, **k):\n"
+"        return _instantiate(cls, a, k)\n"
 },
 {"_prelude",
 "# lib/_prelude.cpy - loaded at startup. Methods/builtins that are easiest to\n"

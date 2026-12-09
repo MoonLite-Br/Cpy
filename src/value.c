@@ -755,7 +755,14 @@ static void repr_into(Buf *b, Value v, int depth) {
     else if (is_type) buf_addf(b, "<class '%s'>", nm); else buf_addf(b, "<built-in function %s>", nm);
     break;
   }
-  case T_CLASS: buf_addf(b, "<class '%s'>", ((Class *)v.o)->name->s); break;
+  case T_CLASS: {
+    Value out;
+    if (((Class *)v.o)->meta && meta_dunder(v, "__repr__", NULL, 0, &out)) {
+      if (out.t == T_STR) buf_add(b, ((Str *)out.o)->s, ((Str *)out.o)->len);
+      decref(out); break;
+    }
+    buf_addf(b, "<class '%s'>", ((Class *)v.o)->name->s); break;
+  }
   case T_INST: {
     Value out;
     if (call_dunder(v, "__repr__", NULL, 0, &out)) {
@@ -796,6 +803,7 @@ void iter_init(Iter *it, Value seq) {
   case T_LIST: case T_TUPLE: case T_STR: case T_DICT: case T_SET: case T_RANGE: case T_FILE: case T_ITER: case T_GEN: break;
   case T_INST: it->seq = make_iterator(seq); it->i = 0; return;
   case T_CLASS: {
+    { Value out; if (((Class *)seq.o)->meta && meta_dunder(seq, "__iter__", NULL, 0, &out)) { it->seq = make_iterator(out); decref(out); it->i = 0; return; } }
     Value ml = class_member_list(seq);
     if (ml.t == T_UNDEF) throw_error("TypeError", "'type' object is not iterable");
     it->seq = ml; it->i = 0; return;

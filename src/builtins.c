@@ -100,6 +100,8 @@ static Value bi_len(ARGS) {
   case T_RANGE: return V_int(range_len((Range *)v.o));
   case T_INST: { Value out; if (call_dunder(v, "__len__", NULL, 0, &out)) return out; }
   /* fallthrough */
+  case T_CLASS: { Value out; if (v.t == T_CLASS && meta_dunder(v, "__len__", NULL, 0, &out)) return out; }
+  /* fallthrough */
   default: throw_error("TypeError", "object of type '%s' has no len()", type_name(v));
   }
 }
@@ -222,6 +224,33 @@ static Value bi_range(ARGS) {
 
 static const char *builtin_type_name(Value v) { return v.t == T_BUILTIN ? ((Builtin *)v.o)->name : NULL; }
 
+static Value bi_make_class(ARGS) {
+  UNUSED; chk("_make_class", n, 4, 4);
+  Str *nm = need_str(a[1], "name");
+  if (a[2].t != T_TUPLE || a[3].t != T_DICT) throw_error("TypeError", "_make_class() bad arguments");
+  List *bl = (List *)a[2].o; Class *bases[16];
+  if (bl->len > 16) throw_error("TypeError", "too many base classes");
+  for (int i = 0; i < bl->len; i++) { if (bl->items[i].t != T_CLASS) throw_error("TypeError", "bases must be classes"); bases[i] = (Class *)bl->items[i].o; }
+  int nb = bl->len; if (nb == 0 && C_object) { bases[0] = C_object; nb = 1; }
+  Dict *at = dict_new(); Dict *src = (Dict *)a[3].o;
+  for (int i = 0; i < src->n; i++) if (src->e[i].key.t != T_UNDEF) dict_set(at, src->e[i].key, src->e[i].val);
+  Class *c = make_class(intern(nm->s, nm->len), bases, nb, at);
+  if (a[0].t == T_CLASS) { c->meta = (Class *)a[0].o; oinc(c->meta); }
+  class_post_create(c);
+  return V_obj(c, T_CLASS);
+}
+static Value bi_instantiate(ARGS) {
+  UNUSED; chk("_instantiate", n, 3, 3);
+  if (a[0].t != T_CLASS || a[1].t != T_TUPLE) throw_error("TypeError", "_instantiate() bad arguments");
+  List *l = (List *)a[1].o; Kw k; Kw *kp = NULL; Dict *d = a[2].t == T_DICT ? (Dict *)a[2].o : NULL;
+  Str *names[32]; Value vals[32];
+  if (d && d->live) {
+    int m = 0;
+    for (int i = 0; i < d->n && m < 32; i++) if (d->e[i].key.t == T_STR) { names[m] = (Str *)d->e[i].key.o; vals[m] = d->e[i].val; m++; }
+    k.n = m; k.names = names; k.vals = vals; kp = &k;
+  }
+  return instantiate_nometa((Class *)a[0].o, l->items, l->len, kp);
+}
 static Value bi_type(ARGS) {
   UNUSED; chk("type", n, 1, 3);
   if (n == 3) {
@@ -237,6 +266,7 @@ static Value bi_type(ARGS) {
   if (n == 2) throw_error("TypeError", "type() takes 1 or 3 arguments");
   Value v = a[0];
   if (v.t == T_INST) return inc(V_obj(((Inst *)v.o)->cls, T_CLASS));
+  if (v.t == T_CLASS && ((Class *)v.o)->meta) return inc(V_obj(((Class *)v.o)->meta, T_CLASS));
   const char *nm = type_name(v);
   if (v.t == T_BUILTIN) nm = "function";
   Value *b = dict_find_cstr(g_builtins, nm);
@@ -252,6 +282,12 @@ static int isinstance_of(Value x, Value t) {
   }
   if (t.t == T_CLASS) {
     Class *c = (Class *)t.o;
+    if (c->meta) { Value out; if (meta_dunder(t, "__instancecheck__", &x, 1, &out)) { int r = val_truthy(out); decref(out); return r; } }
+    if (x.t == T_CLASS) {
+      Class *xm = ((Class *)x.o)->meta;
+      if (xm) for (int i = 0; i < xm->nmro; i++) if (xm->mro[i] == c) return 1;
+      return !c->base && !strcmp(c->name->s, "object");
+    }
     if (!c->base && !strcmp(c->name->s, "object")) return 1;
     return is_instance_of(x, c);
   }
@@ -881,4 +917,5 @@ void builtins_init(void) {
   reg_builtin("globals", bi_globals); reg_builtin("vars", bi_globals); reg_builtin("help", bi_help);
   methods_init();
   evalx_init();
+  reg_builtin("_make_class", bi_make_class); reg_builtin("_instantiate", bi_instantiate);
 }

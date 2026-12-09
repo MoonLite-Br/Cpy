@@ -1282,6 +1282,13 @@ void methods_late_init(void) { reg_builtin("_regmethod", bi_regmethod); reg_buil
 /* attribute access on builtin type objects: str.lower, dict.fromkeys, ... */
 Value builtin_type_attr(const char *tname, Str *name) {
   Dict *t = NULL;
+  if (!strcmp(tname, "type")) {
+    Value m = import_module(INTERN("_builtin_bases"));
+    Value *c = dict_find_cstr(((Module *)m.o)->attrs, "_TypeBase");
+    Value r = V_undef();
+    if (c && c->t == T_CLASS) { Value *f = dict_find_str(((Class *)c->o)->attrs, name); if (f) r = inc(*f); }
+    decref(m); return r;
+  }
   if (!strcmp(tname, "str")) t = str_methods;
   else if (!strcmp(tname, "list")) t = list_methods;
   else if (!strcmp(tname, "tuple")) t = tuple_methods;

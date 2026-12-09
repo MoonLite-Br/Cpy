@@ -1003,7 +1003,7 @@ static void parse_stmt(NodeVec *out) {
       if (accept_op("(")) {
         NodeVec bs = {0};
         while (!is_op(")")) {
-          if (tok()->k == TK_NAME && T[P + 1].k == TK_OP && !strcmp(T[P + 1].text, "=")) { P += 2; parse_test(); /* metaclass=... etc: ignored */ }
+          if (tok()->k == TK_NAME && T[P + 1].k == TK_OP && !strcmp(T[P + 1].text, "=")) { int ism = !strcmp(tok()->text, "metaclass"); P += 2; Node *kv = parse_test(); if (ism) n->c = kv; }
           else nv_push(&bs, parse_test());
           if (!accept_op(",")) break;
         }

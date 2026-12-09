@@ -89,3 +89,11 @@ _tuple_base = _make('tuple', tuple)
 _set_base = _make('set', set)
 _frozenset_base = _make('frozenset', frozenset)
 _bool_base = _make('bool', bool)
+
+class _TypeBase:
+    def __new__(mcs, name, bases, ns, **kw):
+        return _make_class(mcs, name, bases, ns)
+    def __init__(cls, name, bases, ns, **kw):
+        pass
+    def __call__(cls, *a, **k):
+        return _instantiate(cls, a, k)

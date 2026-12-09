@@ -173,7 +173,7 @@ void throw_keyerror(Value key) {
 
 /* ------------------------------------------------------- classes */
 static Str *S_getattr, *S_setattr, *S_new, *S_doc, *S_init_subclass, *S_class_getitem;
-static Class *C_object;
+Class *C_object;
 
 static Value *class_lookup(Class *c, Str *name) {
   for (int i = 0; i < c->nmro; i++) { Value *v = dict_find_str(c->mro[i]->attrs, name); if (v) return v; }
@@ -233,7 +233,7 @@ Class *make_class(Str *name, Class **bases, int nb, Dict *attrs) {
   c->h.rc = 1; c->h.type = T_CLASS; c->name = name; oinc(name); c->attrs = attrs;
   c->nbases = nb; c->bases = nb ? xmalloc(nb * sizeof(Class *)) : NULL;
   for (int i = 0; i < nb; i++) { c->bases[i] = bases[i]; oinc(bases[i]); }
-  c->base = nb ? bases[0] : NULL; c->mro = NULL; c->nmro = 0; c->has_props = 0;
+  c->base = nb ? bases[0] : NULL; c->mro = NULL; c->nmro = 0; c->has_props = 0; c->meta = NULL;
   compute_mro(c);
   for (int i = 0; i < attrs->n; i++) {
     if (attrs->e[i].key.t == T_UNDEF) continue;
@@ -252,6 +252,7 @@ Class *make_class(Str *name, Class **bases, int nb, Dict *attrs) {
       if (at->e[k].val.t == T_DESCR && ((Descr *)at->e[k].val.o)->kind == DS_PROP) c->has_props |= 1;
       Str *ks = (Str *)at->e[k].key.o;
       if (ks == S_setattr) c->has_props |= 2;
+      { Value dv = at->e[k].val; if (dv.t == T_INST && (class_lookup(((Inst *)dv.o)->cls, INTERN("__get__")) || class_lookup(((Inst *)dv.o)->cls, INTERN("__set__")))) c->has_props |= 4; }
     }
   }
   return c;
@@ -272,6 +273,33 @@ int call_dunder(Value self, const char *name, Value *args, int n, Value *out) {
   for (int i = 0; i < n; i++) a[i + 1] = args[i];
   *out = call_value(*m, a, n + 1, NULL);
   return 1;
+}
+
+
+Class *C_typebase;
+int meta_dunder(Value cv, const char *name, Value *args, int n, Value *out) {
+  Class *c = (Class *)cv.o;
+  if (!c->meta) return 0;
+  Str *nm = INTERN(name);
+  for (int i = 0; i < c->meta->nmro; i++) {
+    Value *m = dict_find_str(c->meta->mro[i]->attrs, nm);
+    if (!m) continue;
+    if (m->t == T_FUNC && ((Func *)m->o)->owner == C_typebase) return 0;
+    Value *a = alloca((n + 1) * sizeof(Value)); a[0] = cv;
+    for (int k = 0; k < n; k++) a[k + 1] = args[k];
+    *out = call_value(*m, a, n + 1, NULL);
+    return 1;
+  }
+  return 0;
+}
+void class_post_create(Class *c) {
+  Dict *at = c->attrs;
+  for (int i = 0; i < at->n; i++) {
+    if (at->e[i].key.t != T_STR || at->e[i].val.t != T_INST) continue;
+    Value dv = at->e[i].val;
+    Value *sn = class_lookup(((Inst *)dv.o)->cls, INTERN("__set_name__"));
+    if (sn) { Value args[3] = {dv, V_obj(c, T_CLASS), at->e[i].key}; Value r = call_value(*sn, args, 3, NULL); decref(r); }
+  }
 }
 
 /* ----------------------------------------------------- attributes */
@@ -305,6 +333,16 @@ Value get_attr(Value obj, Str *name) {
       v = class_lookup(cls, name);
       if (v && v->t == T_DESCR && ((Descr *)v->o)->kind == DS_PROP) return bind_class_attr(obj, *v, cls, 1);
     }
+    if (cls->has_props & 4) {
+      v = class_lookup(cls, name);
+      if (v && v->t == T_INST) {
+        Class *dc = ((Inst *)v->o)->cls;
+        Value *g = class_lookup(dc, INTERN("__get__"));
+        if (g && (class_lookup(dc, INTERN("__set__")) || !dict_find_str(in->attrs, name))) {
+          Value args[3] = {*v, obj, V_obj(cls, T_CLASS)}; return call_value(*g, args, 3, NULL);
+        }
+      }
+    }
     v = dict_find_str(in->attrs, name);
     if (v) return inc(*v);
     v = class_lookup(cls, name);
@@ -321,7 +359,23 @@ Value get_attr(Value obj, Str *name) {
     Class *c = (Class *)obj.o;
     if (name == S_name) return inc(V_obj(c->name, T_STR));
     Value *v = class_lookup(c, name);
-    if (v) return bind_class_attr(obj, *v, c, 0);
+    if (v) {
+      if (v->t == T_INST) {
+        Value *g = class_lookup(((Inst *)v->o)->cls, INTERN("__get__"));
+        if (g) { Value args[3] = {*v, V_none(), obj}; return call_value(*g, args, 3, NULL); }
+      }
+      return bind_class_attr(obj, *v, c, 0);
+    }
+    if (c->meta) {
+      for (int i = 0; i < c->meta->nmro; i++) {
+        Value *mv = dict_find_str(c->meta->mro[i]->attrs, name);
+        if (mv) {
+          if (mv->t == T_FUNC) return make_bound(obj, *mv);
+          if (mv->t == T_DESCR && ((Descr *)mv->o)->kind == DS_PROP) return call_value(((Descr *)mv->o)->fget, &obj, 1, NULL);
+          return bind_class_attr(obj, *mv, c->meta, 0);
+        }
+      }
+    }
     if (name == S_mro) { List *l = list_new(c->nmro); l->h.type = T_TUPLE; for (int i = 0; i < c->nmro; i++) list_append(l, V_obj(c->mro[i], T_CLASS)); return V_obj(l, T_TUPLE); }
     if (name == S_bases) { List *l = list_new(c->nbases); l->h.type = T_TUPLE; for (int i = 0; i < c->nbases; i++) list_append(l, V_obj(c->bases[i], T_CLASS)); return V_obj(l, T_TUPLE); }
     if (name == S_dict) return inc(V_obj(c->attrs, T_DICT));
@@ -339,12 +393,17 @@ Value get_attr(Value obj, Str *name) {
   case T_SUPER: {
     Super *sp = (Super *)obj.o;
     Class *ic = sp->self.t == T_INST ? ((Inst *)sp->self.o)->cls : sp->self.t == T_CLASS ? (Class *)sp->self.o : NULL;
+    int meta_mode = 0;
+    if (ic && sp->self.t == T_CLASS && ic->meta) {   /* super() inside a metaclass method: walk the metaclass MRO */
+      int found = 0; for (int q = 0; q < ic->nmro; q++) if (ic->mro[q] == sp->owner) found = 1;
+      if (!found) for (int q = 0; q < ic->meta->nmro; q++) if (ic->meta->mro[q] == sp->owner) { ic = ic->meta; meta_mode = 1; break; }
+    }
     if (ic) {
       int k = 0;
       for (; k < ic->nmro; k++) if (ic->mro[k] == sp->owner) break;
       for (k++; k < ic->nmro; k++) {
         Value *v = dict_find_str(ic->mro[k]->attrs, name);
-        if (v) return bind_class_attr(sp->self, *v, ic, sp->self.t == T_INST);
+        if (v) return bind_class_attr(sp->self, *v, ic, sp->self.t == T_INST || meta_mode);
       }
     }
     Value dm = default_object_method(sp->self, name);
@@ -393,6 +452,13 @@ void set_attr(Value obj, Str *name, Value v) {
   case T_INST: {
     Inst *in = (Inst *)obj.o; Class *cls = in->cls;
     if (cls->has_props) {
+      if (cls->has_props & 4) {
+        Value *cv = class_lookup(cls, name);
+        if (cv && cv->t == T_INST) {
+          Value *st = class_lookup(((Inst *)cv->o)->cls, INTERN("__set__"));
+          if (st) { Value args[3] = {*cv, obj, v}; Value r = call_value(*st, args, 3, NULL); decref(r); return; }
+        }
+      }
       if (cls->has_props & 1) {
         Value *cv = class_lookup(cls, name);
         if (cv && cv->t == T_DESCR && ((Descr *)cv->o)->kind == DS_PROP) {
@@ -724,6 +790,7 @@ Value index_get(Value o, Value i) {
     return V_int(r->start + k * r->step);
   }
   case T_CLASS: {
+    { Value out; if (((Class *)o.o)->meta && meta_dunder(o, "__getitem__", &i, 1, &out)) return out; }
     Value *cg = class_lookup((Class *)o.o, S_class_getitem);
     if (cg) { Value args[2] = {o, i}; Value fnv = cg->t == T_DESCR ? ((Descr *)cg->o)->fget : *cg; Value a1[1]; (void)a1; return call_value(fnv, args, 2, NULL); }
     break;
@@ -858,6 +925,7 @@ static void slice_replace(Value o, Value lo, Value hi, Value st, Value *v) {
 }
 
 int contains(Value c, Value item) {
+  if (c.t == T_CLASS && ((Class *)c.o)->meta) { Value out; if (meta_dunder(c, "__contains__", &item, 1, &out)) { int r = val_truthy(out); decref(out); return r; } }
   switch (c.t) {
   case T_LIST: case T_TUPLE: {
     List *l = (List *)c.o;
@@ -1093,7 +1161,15 @@ static Value call_func(Func *f, Value *args, int n, Kw *kw) {
   return ret;
 }
 
+Value instantiate_nometa(Class *cls, Value *args, int n, Kw *kw);
 static Value instantiate(Class *cls, Value *args, int n, Kw *kw) {
+  if (cls->meta && !kw) {
+    Value cv = V_obj(cls, T_CLASS), out;
+    if (meta_dunder(cv, "__call__", args, n, &out)) return out;
+  }
+  return instantiate_nometa(cls, args, n, kw);
+}
+Value instantiate_nometa(Class *cls, Value *args, int n, Kw *kw) {
   Value *nw = class_lookup(cls, S_new);
   if (nw) {
     Value nf = nw->t == T_DESCR ? ((Descr *)nw->o)->fget : *nw;
@@ -1836,6 +1912,12 @@ static int __attribute__((noinline)) exec_cold(Node *n, Env *env) {
       if (nb >= 16) throw_error("TypeError", "too many base classes");
       Value bv = eval(n->a->v[i], env);
       if (bv.t == T_INST) { decref(bv); continue; }   /* typing.Generic[T] and friends */
+      if (bv.t == T_BUILTIN && !strcmp(((Builtin *)bv.o)->name, "type")) {
+        Value m = import_module(INTERN("_builtin_bases"));
+        Value *c = dict_find_cstr(((Module *)m.o)->attrs, "_TypeBase");
+        if (c && c->t == T_CLASS) { C_typebase = (Class *)c->o; decref(bv); bv = inc(*c); }
+        decref(m);
+      }
       if (bv.t == T_BUILTIN) {
         const char *bn = ((Builtin *)bv.o)->name;
         if (!strcmp(bn, "list") || !strcmp(bn, "dict") || !strcmp(bn, "str") || !strcmp(bn, "int") || !strcmp(bn, "float") ||
@@ -1849,11 +1931,34 @@ static int __attribute__((noinline)) exec_cold(Node *n, Env *env) {
       if (bv.t != T_CLASS) throw_error("TypeError", "bases must be classes, not %s", type_name(bv));
       bvals[nb] = bv; bases[nb] = (Class *)bv.o; nb++;
     }
+    Class *meta = NULL; Value metav = V_undef();
+    if (n->c) { metav = eval(n->c, env); if (metav.t == T_CLASS) meta = (Class *)metav.o; }
+    else for (int i = 0; i < nb; i++) if (bases[i]->meta) { meta = bases[i]->meta; break; }
     Env *ce = env_new_dict(env, env->globals); ce->is_class = 1;
     exec_block(n->v, n->nv, ce);
     oinc(ce->vars);
     if (nb == 0 && C_object) { bases[0] = C_object; nb = 1; bvals[0] = V_none(); }
-    Class *c = make_class(n->s, bases, nb, ce->vars);
+    Class *c;
+    if (meta) {
+      List *bl = list_new(nb); bl->h.type = T_TUPLE;
+      for (int i = 0; i < nb; i++) if (bases[i] != C_object || bvals[i].t != T_NONE) list_append(bl, V_obj(bases[i], T_CLASS));
+      Value btup = V_obj(bl, T_TUPLE), nsd = V_obj(ce->vars, T_DICT), nmv = V_obj(n->s, T_STR), mv = V_obj(meta, T_CLASS);
+      Value *nw = class_lookup(meta, S_new);
+      Value a4[4] = {mv, nmv, btup, nsd};
+      Value cv = call_value(*nw, a4, 4, NULL);
+      if (cv.t != T_CLASS) throw_error("TypeError", "metaclass __new__ must return a class");
+      c = (Class *)cv.o;
+      Value *ini = class_lookup(meta, S_init);
+      if (ini && !(ini->t == T_FUNC && ((Func *)ini->o)->owner == C_typebase)) {
+        Value a4i[4] = {cv, nmv, btup, nsd}; Value r = call_value(*ini, a4i, 4, NULL); decref(r);
+      }
+      decref(btup);
+      if (metav.t != T_UNDEF) decref(metav);
+    } else {
+      c = make_class(n->s, bases, nb, ce->vars);
+      class_post_create(c);
+      if (metav.t != T_UNDEF) decref(metav);
+    }
     if (!C_object && n->s->len == 6 && !strcmp(n->s->s, "object")) { C_object = c; oinc(c); }
     for (int i = 0; i < nb; i++) if (bases[i] != C_object || bvals[i].t != T_NONE) decref(bvals[i]);
     odec(ce);
