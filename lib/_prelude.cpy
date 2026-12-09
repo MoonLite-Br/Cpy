@@ -727,3 +727,47 @@ class slice:
     def __hash__(self):
         return hash((self.start, self.stop, self.step))
 _regbuiltin('slice', slice)
+
+# ---------------------------------------------------------------- match helpers
+def _m_seq(x, n, star):
+    if isinstance(x, (str, bytes, bytearray, dict)):
+        return False
+    if not (isinstance(x, (list, tuple, range)) or (hasattr(x, '__getitem__') and hasattr(x, '__len__'))):
+        return False
+    if star:
+        return len(x) >= n
+    return len(x) == n
+
+def _m_map(x):
+    return isinstance(x, dict) or (hasattr(x, 'keys') and hasattr(x, '__getitem__'))
+
+def _m_rest(x, keys):
+    r = {}
+    for k in x:
+        if k not in keys:
+            r[k] = x[k]
+    return r
+
+def _m_has(x, name):
+    return hasattr(x, name)
+
+def _m_get(x, name):
+    return getattr(x, name)
+
+_m_self_types = (int, float, str, bool, list, dict, tuple, set, frozenset, bytes, bytearray)
+
+def _m_has_pos(x, cls, i):
+    ma = getattr(cls, '__match_args__', None)
+    if ma is None:
+        return i == 0 and cls in _m_self_types
+    return i < len(ma) and hasattr(x, ma[i])
+
+def _m_attr(x, cls, i):
+    ma = getattr(cls, '__match_args__', None)
+    if ma is None:
+        return x
+    return getattr(x, ma[i])
+
+for _n, _f in (('_m_seq', _m_seq), ('_m_map', _m_map), ('_m_rest', _m_rest), ('_m_has', _m_has),
+               ('_m_get', _m_get), ('_m_has_pos', _m_has_pos), ('_m_attr', _m_attr)):
+    _regbuiltin(_n, _f)
