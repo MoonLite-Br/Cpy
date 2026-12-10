@@ -38,11 +38,11 @@ cp bin/cpy "$BINDIR/cpy"
 cat > "$BINDIR/aotc" <<WRAPPER
 #!/bin/sh
 # Compiles numeric cpy scripts to native machine code. See: aotc --help
-exec "$BINDIR/cpy" "$ROOT/selfhost/aotc.cpy" "\$@"
+exec "$BINDIR/cpy" "$ROOT/selfhost/aotc.cpi" "\$@"
 WRAPPER
 chmod +x "$BINDIR/aotc"
 
 echo "Installed: $BINDIR/cpy, $BINDIR/aotc"
 echo "Use: cpy                 -- REPL"
-echo "     cpy file.cpy         -- run a script"
-echo "     aotc in.cpy -o out   -- compile a numeric script to a native binary, then run ./out"
+echo "     cpy file.cpi         -- run a script"
+echo "     aotc in.cpi -o out   -- compile a numeric script to a native binary, then run ./out"

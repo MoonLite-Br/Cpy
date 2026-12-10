@@ -11,7 +11,7 @@ static int g_exit_code;
 static void usage(void) {
   puts("cpy " CPY_VERSION " - a small Python-like language\n"
        "\n"
-       "usage: cpy [options] [script.cpy [args...]]\n"
+       "usage: cpy [options] [script.cpi [args...]]\n"
        "       cpy -c \"code\"\n"
        "\n"
        "options:\n"
@@ -139,6 +139,7 @@ static void *real_main(void *unused) {
   else if (script) set_sys_argv(argc - i, argv + i);
   else { char *av[1] = {""}; set_sys_argv(1, av); }
   interp_init();
+  oom_init();
   interp_setup_path(".");
   if (code) { g_exit_code = run_guarded(code, "<string>"); }
   else if (script) {

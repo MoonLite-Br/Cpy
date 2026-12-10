@@ -17,15 +17,15 @@ repos yet. That requires a maintainer upload (Debian) or a Termux PR.
 sudo apt install build-essential libssl-dev dpkg-dev   # Debian/Ubuntu
 # Termux: pkg install clang make openssl dpkg
 
-./scripts/build-deb.sh 1.11.0
-sudo dpkg -i build/cpy_1.11.0-1_*.deb
+./scripts/build-deb.sh 1.13.0
+sudo dpkg -i build/cpy_1.13.0-1_*.deb
 ```
 
 ## Publish via GitHub Releases
 
 ```bash
-git tag v1.11.0
-git push origin v1.11.0
+git tag v1.13.0
+git push origin v1.13.0
 ```
 
 Workflows `build.yml` + `package.yml` attach binaries and `.deb` files to

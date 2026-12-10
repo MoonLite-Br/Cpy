@@ -4,7 +4,7 @@ TERMUX_PKG_HOMEPAGE=https://github.com/MoonLite-Br/Cpy
 TERMUX_PKG_DESCRIPTION="Python-syntax interpreter written in portable C"
 TERMUX_PKG_LICENSE="MIT"
 TERMUX_PKG_MAINTAINER="@MoonLite-Br"
-TERMUX_PKG_VERSION=1.11.0
+TERMUX_PKG_VERSION=1.13.0
 TERMUX_PKG_SRCURL=https://github.com/MoonLite-Br/Cpy/archive/refs/tags/v${TERMUX_PKG_VERSION}.tar.gz
 TERMUX_PKG_SHA256=SKIP_UNTIL_RELEASE
 TERMUX_PKG_DEPENDS="openssl"
@@ -20,7 +20,7 @@ termux_step_make_install() {
 	cp -a selfhost/. "$TERMUX_PREFIX/share/cpy/selfhost/"
 	cat > "$TERMUX_PREFIX/bin/aotc" <<-WRAP
 	#!/data/data/com.termux/files/usr/bin/sh
-	exec $TERMUX_PREFIX/bin/cpy $TERMUX_PREFIX/share/cpy/selfhost/aotc.cpy "\$@"
+	exec $TERMUX_PREFIX/bin/cpy $TERMUX_PREFIX/share/cpy/selfhost/aotc.cpi "\$@"
 	WRAP
 	chmod 700 "$TERMUX_PREFIX/bin/aotc"
 }

@@ -17,7 +17,7 @@ source ──lexer.c──▶ tokens ──parser.c──▶ AST ──resolve.c
 | `src/gen.c` | iterators (`map`/`filter`/`zip`/... as lazy objects) and generators (one OS thread each, stepped like coroutines) |
 | `src/builtins.c` | global builtin functions |
 | `src/methods.c` | str/list/dict/set/file methods, native `math`/`random`/`_time`/`sys`/`os`/`_itertools` |
-| `lib/*.cpy` | the parts of the standard library written in cpy itself (`collections`, `itertools`, `functools`, `operator`, `heapq`, `bisect`, `string`, `time`); baked into the binary at build time by `tools/gen_stdlib.sh` → `src/stdlib_data.c` |
+| `lib/*.cpi` | the parts of the standard library written in cpy itself (`collections`, `itertools`, `functools`, `operator`, `heapq`, `bisect`, `string`, `time`); baked into the binary at build time by `tools/gen_stdlib.sh` → `src/stdlib_data.c` |
 | `src/main.c` | command line, REPL; runs on a big-stack thread |
 
 ## Performance design
@@ -43,14 +43,15 @@ Exceptions are instances of classes defined by a small cpy prelude (see `PRELUDE
 
 ## Imports
 
-`import_module` resolves dotted names component by component, checks the native module table, then searches `sys.path` for `name.cpy`/`name.py`/`name/__init__.cpy`, then falls back to the embedded `lib/*.cpy` sources compiled into the binary. A module that fails while importing is removed from the module cache so a later `import` can retry.
+`import_module` resolves dotted names component by component, checks the native module table, then searches `sys.path` for `name.cpi`/`name.py`/`name/__init__.cpi`, then falls back to the embedded `lib/*.cpi` sources compiled into the binary. A module that fails while importing is removed from the module cache so a later `import` can retry.
 
 ## Adding things
 
-A new builtin function: `reg_builtin("name", fn)` in `builtins_init()` (`builtins.c`). A new method on a builtin type: `regm(table, "name", fn)` in `methods_init()` (`methods.c`). A new native module: add a branch in `builtin_module()` (`methods.c`). A pure-cpy stdlib module: drop a `.cpy` file in `lib/`, it's picked up by `Makefile`/`tools/gen_stdlib.sh` automatically. Raise errors with `throw_error("ValueError", "format %d", x)`. Add a test to `tests/` and run `./run_tests.sh --update` (review the diff).
+A new builtin function: `reg_builtin("name", fn)` in `builtins_init()` (`builtins.c`). A new method on a builtin type: `regm(table, "name", fn)` in `methods_init()` (`methods.c`). A new native module: add a branch in `builtin_module()` (`methods.c`). A pure-cpy stdlib module: drop a `.cpi` file in `lib/`, it's picked up by `Makefile`/`tools/gen_stdlib.sh` automatically. Raise errors with `throw_error("ValueError", "format %d", x)`. Add a test to `tests/` and run `./run_tests.sh --update` (review the diff).
 
 ## Limits
 
 - Recursion limit 1000 by default (`sys.setrecursionlimit`); the interpreter runs on a thread with a 512&nbsp;MB (falling back to 128/32&nbsp;MB) stack.
-- Integers are `int64_t` with overflow checks (`OverflowError`).
+- Integers are `int64_t` immediates (`T_INT`). On overflow the result is promoted to a heap `T_BIGINT` (`src/bigint.c`: sign + 32-bit limbs, schoolbook/Karatsuba multiply, Knuth-D division, CPython floor semantics). Invariant: a `T_BIGINT` never fits in int64 (every result is normalised back to `T_INT`), so int-vs-bigint equality/ordering is trivial and small-int code pays nothing.
+- Out of memory is a catchable `MemoryError` (a 256 KB emergency reserve is released so the exception can be built); only a failure *while* raising it is fatal.
 - Strings store UTF-8 plus a cached character count; indexing non-ASCII strings is O(n).

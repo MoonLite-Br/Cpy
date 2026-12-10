@@ -17,11 +17,13 @@ Value *kwget(Kw *kw, const char *name) {
 }
 int64_t need_int(Value v, const char *ctx) {
   if (v.t == T_INT || v.t == T_BOOL) return v.i;
+  if (v.t == T_BIGINT) throw_error("OverflowError", "Python int too large to convert to C long");
   throw_error("TypeError", "%s must be an integer, not %s", ctx, type_name(v));
 }
 double need_num(Value v, const char *ctx) {
   if (v.t == T_FLOAT) return v.d;
   if (v.t == T_INT || v.t == T_BOOL) return (double)v.i;
+  if (v.t == T_BIGINT) return big_to_double(v);
   throw_error("TypeError", "%s must be a number, not %s", ctx, type_name(v));
 }
 Str *need_str(Value v, const char *ctx) {
@@ -98,19 +100,37 @@ static Value bi_len(ARGS) {
   case T_RANGE: return V_int(range_len((Range *)v.o));
   case T_INST: { Value out; if (call_dunder(v, "__len__", NULL, 0, &out)) return out; }
   /* fallthrough */
+  case T_CLASS: { Value out; if (v.t == T_CLASS && meta_dunder(v, "__len__", NULL, 0, &out)) return out; }
+  /* fallthrough */
   default: throw_error("TypeError", "object of type '%s' has no len()", type_name(v));
   }
 }
 
 static Value str_to_int(Str *s, int base) {
   const char *p = s->s; while (isspace((unsigned char)*p)) p++;
-  char buf[128]; int k = 0;
-  for (; *p && k < 120; p++) if (*p != '_') buf[k++] = *p;
+  /* underscores are allowed between digits; strip them without a fixed-size buffer */
+  size_t L = strlen(p); char *buf = xmalloc(L + 1); size_t k = 0;
+  for (; *p; p++) if (*p != '_') buf[k++] = *p;
   buf[k] = 0;
   while (k > 0 && isspace((unsigned char)buf[k - 1])) buf[--k] = 0;
   errno = 0; char *end;
   long long v = strtoll(buf, &end, base);
-  if (k == 0 || *end || errno) throw_error("ValueError", "invalid literal for int() with base %d: '%s'", base, s->s);
+  if (k == 0 || *end) { free(buf); throw_error("ValueError", "invalid literal for int() with base %d: '%s'", base, s->s); }
+  if (errno) {                                   /* out of int64 range -> arbitrary precision */
+    const char *q = buf; int neg = 0;
+    if (*q == '+' || *q == '-') { neg = *q == '-'; q++; }
+    int b = base;
+    if ((b == 0 || b == 16) && q[0] == '0' && (q[1] == 'x' || q[1] == 'X')) { b = 16; q += 2; }
+    else if ((b == 0 || b == 8) && q[0] == '0' && (q[1] == 'o' || q[1] == 'O')) { b = 8; q += 2; }
+    else if ((b == 0 || b == 2) && q[0] == '0' && (q[1] == 'b' || q[1] == 'B')) { b = 2; q += 2; }
+    else if (b == 0) b = 10;
+    Value r = big_from_str(q, (int)strlen(q), b);
+    if (r.t == T_UNDEF) { free(buf); throw_error("ValueError", "invalid literal for int() with base %d: '%s'", base, s->s); }
+    free(buf);
+    if (neg) { Value n = big_neg(r); decref(r); return n; }
+    return r;
+  }
+  free(buf);
   return V_int(v);
 }
 static Value bi_int(ARGS) {
@@ -120,9 +140,11 @@ static Value bi_int(ARGS) {
   int base = n == 2 ? (int)need_int(a[1], "base") : 10;
   switch (v.t) {
   case T_BOOL: case T_INT: return V_int(v.i);
+  case T_BIGINT: return inc(v);
   case T_FLOAT:
     if (isnan(v.d)) throw_error("ValueError", "cannot convert float NaN to integer");
-    if (isinf(v.d) || fabs(v.d) >= 9.2e18) throw_error("OverflowError", "cannot convert float to integer");
+    if (isinf(v.d)) throw_error("OverflowError", "cannot convert float infinity to integer");
+    if (fabs(v.d) >= 9.2e18) return big_from_double(v.d);
     return V_int((int64_t)v.d);
   case T_STR: return str_to_int((Str *)v.o, base);
   case T_INST: { Value out; if (call_dunder(v, "__int__", NULL, 0, &out)) return out; }
@@ -136,6 +158,7 @@ static Value bi_float(ARGS) {
   Value v = a[0];
   if (v.t == T_FLOAT) return v;
   if (v.t == T_INT || v.t == T_BOOL) return V_float((double)v.i);
+  if (v.t == T_BIGINT) return V_float(big_to_double(v));
   if (v.t == T_STR) {
     Str *s = (Str *)v.o; const char *p = s->s;
     while (isspace((unsigned char)*p)) p++;
@@ -201,6 +224,33 @@ static Value bi_range(ARGS) {
 
 static const char *builtin_type_name(Value v) { return v.t == T_BUILTIN ? ((Builtin *)v.o)->name : NULL; }
 
+static Value bi_make_class(ARGS) {
+  UNUSED; chk("_make_class", n, 4, 4);
+  Str *nm = need_str(a[1], "name");
+  if (a[2].t != T_TUPLE || a[3].t != T_DICT) throw_error("TypeError", "_make_class() bad arguments");
+  List *bl = (List *)a[2].o; Class *bases[16];
+  if (bl->len > 16) throw_error("TypeError", "too many base classes");
+  for (int i = 0; i < bl->len; i++) { if (bl->items[i].t != T_CLASS) throw_error("TypeError", "bases must be classes"); bases[i] = (Class *)bl->items[i].o; }
+  int nb = bl->len; if (nb == 0 && C_object) { bases[0] = C_object; nb = 1; }
+  Dict *at = dict_new(); Dict *src = (Dict *)a[3].o;
+  for (int i = 0; i < src->n; i++) if (src->e[i].key.t != T_UNDEF) dict_set(at, src->e[i].key, src->e[i].val);
+  Class *c = make_class(intern(nm->s, nm->len), bases, nb, at);
+  if (a[0].t == T_CLASS) { c->meta = (Class *)a[0].o; oinc(c->meta); }
+  class_post_create(c);
+  return V_obj(c, T_CLASS);
+}
+static Value bi_instantiate(ARGS) {
+  UNUSED; chk("_instantiate", n, 3, 3);
+  if (a[0].t != T_CLASS || a[1].t != T_TUPLE) throw_error("TypeError", "_instantiate() bad arguments");
+  List *l = (List *)a[1].o; Kw k; Kw *kp = NULL; Dict *d = a[2].t == T_DICT ? (Dict *)a[2].o : NULL;
+  Str *names[32]; Value vals[32];
+  if (d && d->live) {
+    int m = 0;
+    for (int i = 0; i < d->n && m < 32; i++) if (d->e[i].key.t == T_STR) { names[m] = (Str *)d->e[i].key.o; vals[m] = d->e[i].val; m++; }
+    k.n = m; k.names = names; k.vals = vals; kp = &k;
+  }
+  return instantiate_nometa((Class *)a[0].o, l->items, l->len, kp);
+}
 static Value bi_type(ARGS) {
   UNUSED; chk("type", n, 1, 3);
   if (n == 3) {
@@ -216,6 +266,7 @@ static Value bi_type(ARGS) {
   if (n == 2) throw_error("TypeError", "type() takes 1 or 3 arguments");
   Value v = a[0];
   if (v.t == T_INST) return inc(V_obj(((Inst *)v.o)->cls, T_CLASS));
+  if (v.t == T_CLASS && ((Class *)v.o)->meta) return inc(V_obj(((Class *)v.o)->meta, T_CLASS));
   const char *nm = type_name(v);
   if (v.t == T_BUILTIN) nm = "function";
   Value *b = dict_find_cstr(g_builtins, nm);
@@ -231,12 +282,22 @@ static int isinstance_of(Value x, Value t) {
   }
   if (t.t == T_CLASS) {
     Class *c = (Class *)t.o;
+    if (c->meta) { Value out; if (meta_dunder(t, "__instancecheck__", &x, 1, &out)) { int r = val_truthy(out); decref(out); return r; } }
+    if (x.t == T_CLASS) {
+      Class *xm = ((Class *)x.o)->meta;
+      if (xm) for (int i = 0; i < xm->nmro; i++) if (xm->mro[i] == c) return 1;
+      return !c->base && !strcmp(c->name->s, "object");
+    }
     if (!c->base && !strcmp(c->name->s, "object")) return 1;
     return is_instance_of(x, c);
   }
   const char *nm = builtin_type_name(t);
   if (!nm) throw_error("TypeError", "isinstance() arg 2 must be a type or tuple of types");
-  if (!strcmp(nm, "int")) return x.t == T_INT || x.t == T_BOOL;
+  if (x.t == T_INST) {
+    Class *c = ((Inst *)x.o)->cls;
+    for (int i = 0; i < c->nmro; i++) { Value *b = dict_find_cstr(c->mro[i]->attrs, "_cpy_base"); if (b && b->t == T_STR && !strcmp(((Str *)b->o)->s, nm)) return 1; }
+  }
+  if (!strcmp(nm, "int")) return x.t == T_INT || x.t == T_BOOL || x.t == T_BIGINT;
   if (!strcmp(nm, "float")) return x.t == T_FLOAT;
   if (!strcmp(nm, "str")) return x.t == T_STR;
   if (!strcmp(nm, "bool")) return x.t == T_BOOL;
@@ -259,7 +320,8 @@ static Value bi_dummy_none(ARGS) { UNUSED; return V_none(); }
 /* ---------------------------------------------------------- numeric */
 static Value bi_abs(ARGS) {
   UNUSED; chk("abs", n, 1, 1); Value v = a[0];
-  if (v.t == T_INT || v.t == T_BOOL) { if (v.i == INT64_MIN) throw_error("OverflowError", "integer overflow"); return V_int(v.i < 0 ? -v.i : v.i); }
+  if (v.t == T_INT || v.t == T_BOOL) { if (v.i == INT64_MIN) return big_abs(v); return V_int(v.i < 0 ? -v.i : v.i); }
+  if (v.t == T_BIGINT) return big_abs(v);
   if (v.t == T_FLOAT) return V_float(fabs(v.d));
   Value out; if (call_dunder(v, "__abs__", NULL, 0, &out)) return out;
   throw_error("TypeError", "bad operand type for abs(): '%s'", type_name(v));
@@ -287,11 +349,35 @@ static Value minmax(const char *name, int ismax, Value *a, int n, Kw *kw) {
 static Value bi_min(ARGS) { if (n == 0) throw_error("TypeError", "min expected at least 1 argument, got 0"); return minmax("min", 0, a, n, kw); }
 static Value bi_max(ARGS) { if (n == 0) throw_error("TypeError", "max expected at least 1 argument, got 0"); return minmax("max", 1, a, n, kw); }
 
+/* sum(): exact int phase -> compensated (Neumaier, like CPython 3.12) float phase -> generic fallback */
 static Value bi_sum(ARGS) {
   chk("sum", n, 1, 2);
   Value *st = kwget(kw, "start");
   Value acc = n == 2 ? inc(a[1]) : st ? inc(*st) : V_int(0);
   Iter it; iter_init(&it, a[0]); Value x;
+  if (acc.t == T_INT) {
+    while (iter_next(&it, &x)) {
+      int64_t r;
+      if (x.t == T_INT && !__builtin_add_overflow(acc.i, x.i, &r)) { acc.i = r; continue; }
+      Value t = binop(OP_ADD, acc, x); decref(acc); decref(x); acc = t; break;
+    }
+  }
+  if (acc.t == T_FLOAT) {
+    double f = acc.d, c = 0.0; int ended = 1;
+    while (iter_next(&it, &x)) {
+      double v;
+      if (x.t == T_FLOAT) v = x.d;
+      else if (x.t == T_INT || x.t == T_BOOL) v = (double)x.i;
+      else {
+        if (c != 0 && isfinite(c)) f += c;
+        Value fv = V_float(f); acc = binop(OP_ADD, fv, x); decref(x); ended = 0; break;
+      }
+      double t = f + v;
+      if (fabs(f) >= fabs(v)) c += (f - t) + v; else c += (v - t) + f;
+      f = t;
+    }
+    if (ended) { if (c != 0 && isfinite(c)) f += c; iter_done(&it); return V_float(f); }
+  }
   while (iter_next(&it, &x)) { Value r = binop(OP_ADD, acc, x); decref(acc); decref(x); acc = r; }
   iter_done(&it);
   return acc;
@@ -302,13 +388,23 @@ static Value bi_round(ARGS) {
   Value x = a[0];
   if (n == 1 || a[1].t == T_NONE) {
     if (x.t == T_INT || x.t == T_BOOL) return V_int(x.i);
+    if (x.t == T_BIGINT) return inc(x);
     double d = need_num(x, "round()");
     if (isnan(d)) throw_error("ValueError", "cannot convert float NaN to integer");
-    if (isinf(d) || fabs(d) >= 9.2e18) throw_error("OverflowError", "cannot convert float to integer");
+    if (isinf(d)) throw_error("OverflowError", "cannot convert float infinity to integer");
+    if (fabs(d) >= 9.2e18) return big_from_double(nearbyint(d));
     return V_int((int64_t)nearbyint(d));
   }
   int64_t nd = need_int(a[1], "ndigits");
+  if ((x.t == T_INT || x.t == T_BOOL) && nd < 0) {
+    if (nd < -18) return V_int(0);
+    int64_t m = 1; for (int k = 0; k < -nd; k++) m *= 10;
+    int64_t q = x.i / m, r = x.i % m; if (r < 0) { r += m; q -= 1; }
+    if (r * 2 > m || (r * 2 == m && (q & 1))) q += 1;
+    return V_int(q * m);
+  }
   if (x.t == T_INT || x.t == T_BOOL) return V_int(x.i);
+  if (x.t == T_BIGINT) return inc(x);
   double d = need_num(x, "round()");
   if (isnan(d) || isinf(d)) return V_float(d);
   if (nd >= 0) {
@@ -327,6 +423,8 @@ static Value bi_divmod(ARGS) {
 static Value bi_pow(ARGS) {
   UNUSED; chk("pow", n, 2, 3);
   if (n == 2) return binop(OP_POW, a[0], a[1]);
+  if (IS_INTV(a[0]) && IS_INTV(a[1]) && IS_INTV(a[2]) && (a[0].t == T_BIGINT || a[1].t == T_BIGINT || a[2].t == T_BIGINT))
+    return big_powmod(a[0], a[1], a[2]);
   int64_t b = need_int(a[0], "pow()"), e = need_int(a[1], "pow()"), m = need_int(a[2], "pow()");
   if (m == 0) throw_error("ValueError", "pow() 3rd argument cannot be 0");
   if (e < 0) throw_error("ValueError", "pow() 2nd argument cannot be negative when 3rd argument specified");
@@ -356,46 +454,141 @@ static Value bi_ord(ARGS) {
   if (l == 3) return V_int(((p[0] & 0x0F) << 12) | ((p[1] & 0x3F) << 6) | (p[2] & 0x3F));
   return V_int(((p[0] & 0x07) << 18) | ((p[1] & 0x3F) << 12) | ((p[2] & 0x3F) << 6) | (p[3] & 0x3F));
 }
-static Value based(int64_t v, int base, const char *prefix) {
+static Value based(Value v, int base, const char *prefix) {
+  if (!IS_INTV(v)) throw_error("TypeError", "'%s' object cannot be interpreted as an integer", type_name(v));
   Buf b; buf_init(&b);
-  int neg = v < 0; unsigned long long u = neg ? (unsigned long long)(-(v + 1)) + 1 : (unsigned long long)v;
-  char t[80]; int k = 0; if (!u) t[k++] = '0';
-  while (u) { int d = (int)(u % base); t[k++] = (char)(d < 10 ? '0' + d : 'a' + d - 10); u /= base; }
-  if (neg) buf_addc(&b, '-');
+  if (big_sign(v) < 0) buf_addc(&b, '-');
   buf_adds(&b, prefix);
-  while (k) buf_addc(&b, t[--k]);
+  Value m = big_abs(v);
+  big_to_buf(&b, m, base, 0);
+  decref(m);
   return buf_to_str(&b);
 }
-static Value bi_hex(ARGS) { UNUSED; chk("hex", n, 1, 1); return based(need_int(a[0], "hex()"), 16, "0x"); }
-static Value bi_bin(ARGS) { UNUSED; chk("bin", n, 1, 1); return based(need_int(a[0], "bin()"), 2, "0b"); }
-static Value bi_oct(ARGS) { UNUSED; chk("oct", n, 1, 1); return based(need_int(a[0], "oct()"), 8, "0o"); }
+static Value bi_hex(ARGS) { UNUSED; chk("hex", n, 1, 1); return based(a[0], 16, "0x"); }
+static Value bi_bin(ARGS) { UNUSED; chk("bin", n, 1, 1); return based(a[0], 2, "0b"); }
+static Value bi_oct(ARGS) { UNUSED; chk("oct", n, 1, 1); return based(a[0], 8, "0o"); }
 
 /* --------------------------------------------------- sequences */
-typedef struct { Value *keys; int *idx, *tmp; int reverse; } SortCtx;
-
-Value sorted_list(Value seq, Value keyfn, int reverse) {
-  Value lv = list_from_iter(seq); List *l = (List *)lv.o; int nn = l->len;
-  if (nn < 2) return lv;
-  Value *keys = xmalloc(nn * sizeof(Value));
-  int *idx = xmalloc(nn * sizeof(int)), *tmp = xmalloc(nn * sizeof(int));
-  int hasfn = keyfn.t != T_NONE && keyfn.t != T_UNDEF;
-  for (int i = 0; i < nn; i++) { keys[i] = hasfn ? call_value(keyfn, &l->items[i], 1, NULL) : inc(l->items[i]); idx[i] = i; }
+/* ---- sorting ------------------------------------------------------------
+ * Fast paths: ints / floats (and keys that are all ints / floats) go through a stable LSD radix sort
+ * on order-preserving 64-bit keys -- O(n) and no comparison callbacks, so it cannot raise.  Strings use
+ * a stable merge sort on memcmp.  Everything else (mixed types, instances with __lt__, ...) uses the
+ * generic merge sort, which is exception-safe: a comparison/key error frees every temporary first.
+ * Stability matches CPython: equal keys keep their original order, including with reverse=True. */
+typedef struct { uint64_t k; uint32_t i; } KI;
+static inline uint64_t int_key(int64_t v) { return (uint64_t)v ^ 0x8000000000000000ULL; }
+static inline uint64_t dbl_key(double d) {
+  if (d == 0) d = 0.0;                                  /* -0.0 and 0.0 compare equal: same key, stable */
+  uint64_t b; memcpy(&b, &d, 8);
+  return (b >> 63) ? ~b : (b | 0x8000000000000000ULL);
+}
+static void radix_ki(KI *a, int n) {
+  KI *tmp = xmalloc((size_t)n * sizeof(KI)), *src = a, *dst = tmp;
+  for (int pass = 0; pass < 8; pass++) {
+    int sh = pass * 8; uint32_t cnt[256] = {0};
+    for (int i = 0; i < n; i++) cnt[(src[i].k >> sh) & 255]++;
+    int skip = 0; for (int b = 0; b < 256; b++) if (cnt[b] == (uint32_t)n) { skip = 1; break; }
+    if (skip) continue;
+    uint32_t pos = 0; for (int b = 0; b < 256; b++) { uint32_t c = cnt[b]; cnt[b] = pos; pos += c; }
+    for (int i = 0; i < n; i++) dst[cnt[(src[i].k >> sh) & 255]++] = src[i];
+    KI *t = src; src = dst; dst = t;
+  }
+  if (src != a) memcpy(a, src, (size_t)n * sizeof(KI));
+  free(tmp);
+}
+static void radix_u64(uint64_t *a, int n) {
+  uint64_t *tmp = xmalloc((size_t)n * 8), *src = a, *dst = tmp;
+  for (int pass = 0; pass < 8; pass++) {
+    int sh = pass * 8; uint32_t cnt[256] = {0};
+    for (int i = 0; i < n; i++) cnt[(src[i] >> sh) & 255]++;
+    int skip = 0; for (int b = 0; b < 256; b++) if (cnt[b] == (uint32_t)n) { skip = 1; break; }
+    if (skip) continue;
+    uint32_t pos = 0; for (int b = 0; b < 256; b++) { uint32_t c = cnt[b]; cnt[b] = pos; pos += c; }
+    for (int i = 0; i < n; i++) dst[cnt[(src[i] >> sh) & 255]++] = src[i];
+    uint64_t *t = src; src = dst; dst = t;
+  }
+  if (src != a) memcpy(a, src, (size_t)n * 8);
+  free(tmp);
+}
+/* 1 = all T_INT, 2 = all non-NaN T_FLOAT, 3 = all T_STR, 0 = anything else */
+static int sort_kind(const Value *v, int n) {
+  int t = v[0].t;
+  if (t != T_INT && t != T_FLOAT && t != T_STR) return 0;
+  for (int i = 0; i < n; i++) { if (v[i].t != t) return 0; if (t == T_FLOAT && isnan(v[i].d)) return 0; }
+  return t == T_INT ? 1 : t == T_FLOAT ? 2 : 3;
+}
+static inline int str_lt(const Str *x, const Str *y) {
+  int m = x->len < y->len ? x->len : y->len; int c = memcmp(x->s, y->s, (size_t)m);
+  return c ? c < 0 : x->len < y->len;
+}
+/* stable merge sort of idx[] by a typed comparison; kind 3 = strings, else generic val_lt */
+static void merge_idx(int *idx, int *tmp, int nn, const Value *keys, int kind, int reverse) {
   for (int w = 1; w < nn; w *= 2) {
     for (int lo = 0; lo < nn; lo += 2 * w) {
       int mid = lo + w < nn ? lo + w : nn, hi = lo + 2 * w < nn ? lo + 2 * w : nn;
       int i = lo, j = mid, k = lo;
+      if (mid < hi) {                                   /* already ordered run pair: just copy */
+        Value L = keys[idx[mid - 1]], R = keys[idx[mid]];
+        int bad = kind == 3 ? (reverse ? str_lt((Str *)L.o, (Str *)R.o) : str_lt((Str *)R.o, (Str *)L.o))
+                            : (reverse ? val_lt(L, R) : val_lt(R, L));
+        if (!bad) { memcpy(tmp + lo, idx + lo, (size_t)(hi - lo) * sizeof(int)); continue; }
+      }
       while (i < mid && j < hi) {
-        int takeright = reverse ? val_lt(keys[idx[i]], keys[idx[j]]) : val_lt(keys[idx[j]], keys[idx[i]]);
+        Value A = keys[idx[i]], B = keys[idx[j]];
+        int takeright = kind == 3 ? (reverse ? str_lt((Str *)A.o, (Str *)B.o) : str_lt((Str *)B.o, (Str *)A.o))
+                                  : (reverse ? val_lt(A, B) : val_lt(B, A));
         tmp[k++] = takeright ? idx[j++] : idx[i++];
       }
       while (i < mid) tmp[k++] = idx[i++];
       while (j < hi) tmp[k++] = idx[j++];
     }
-    memcpy(idx, tmp, nn * sizeof(int));
+    memcpy(idx, tmp, (size_t)nn * sizeof(int));
   }
-  Value *sorted = xmalloc(nn * sizeof(Value));
+}
+
+Value sorted_list(Value seq, Value keyfn, int reverse) {
+  Value lv = list_from_iter(seq); List *l = (List *)lv.o; int nn = l->len;
+  if (nn < 2) return lv;
+  int hasfn = keyfn.t != T_NONE && keyfn.t != T_UNDEF;
+  if (!hasfn) {
+    int kind = sort_kind(l->items, nn);
+    if (kind == 1) {                                    /* plain ints: ties are indistinguishable */
+      uint64_t *a = xmalloc((size_t)nn * 8);
+      for (int i = 0; i < nn; i++) a[i] = int_key(l->items[i].i);
+      radix_u64(a, nn);
+      if (reverse) for (int i = 0; i < nn; i++) l->items[i] = V_int((int64_t)(a[nn - 1 - i] ^ 0x8000000000000000ULL));
+      else for (int i = 0; i < nn; i++) l->items[i] = V_int((int64_t)(a[i] ^ 0x8000000000000000ULL));
+      free(a); return lv;
+    }
+  }
+  /* keys (the items themselves when there is no key function) */
+  Value *keys = xmalloc((size_t)nn * sizeof(Value));
+  int *idx = xmalloc((size_t)nn * sizeof(int)), *tmp = xmalloc((size_t)nn * sizeof(int));
+  volatile int nkeys = 0;
+  Handler h; h.prev = g_handler; h.frame = g_frame; h.depth = g_depth; h.exc = V_none();
+  g_handler = &h;
+  if (setjmp(h.jb) != 0) {                              /* key() or a comparison raised: release everything, re-raise */
+    g_handler = h.prev; g_frame = h.frame; g_depth = h.depth;
+    for (int i = 0; i < nkeys; i++) decref(keys[i]);
+    free(keys); free(idx); free(tmp); decref(lv);
+    throw_value(h.exc);
+  }
+  for (int i = 0; i < nn; i++) { keys[i] = hasfn ? call_value(keyfn, &l->items[i], 1, NULL) : inc(l->items[i]); idx[i] = i; nkeys = i + 1; }
+  int kind = sort_kind(keys, nn);
+  if (kind == 1 || kind == 2) {
+    KI *ki = xmalloc((size_t)nn * sizeof(KI));
+    for (int i = 0; i < nn; i++) {
+      uint64_t k = kind == 1 ? int_key(keys[i].i) : dbl_key(keys[i].d);
+      ki[i].k = reverse ? ~k : k; ki[i].i = (uint32_t)i;
+    }
+    radix_ki(ki, nn);
+    for (int i = 0; i < nn; i++) idx[i] = (int)ki[i].i;
+    free(ki);
+  } else merge_idx(idx, tmp, nn, keys, kind, reverse);
+  g_handler = h.prev;
+  Value *sorted = xmalloc((size_t)nn * sizeof(Value));
   for (int i = 0; i < nn; i++) sorted[i] = l->items[idx[i]];
-  memcpy(l->items, sorted, nn * sizeof(Value));
+  memcpy(l->items, sorted, (size_t)nn * sizeof(Value));
   for (int i = 0; i < nn; i++) decref(keys[i]);
   free(sorted); free(keys); free(idx); free(tmp);
   return lv;
@@ -495,6 +688,7 @@ static Value bi_callable(ARGS) {
 static Value bi_hash(ARGS) {
   UNUSED; chk("hash", n, 1, 1);
   if (a[0].t == T_INT || a[0].t == T_BOOL) return V_int(a[0].i);
+  if (a[0].t == T_FLOAT && a[0].d == floor(a[0].d) && fabs(a[0].d) < 9.2e18) return V_int((int64_t)a[0].d);
   return V_int((int64_t)val_hash(a[0]));
 }
 static Value bi_id(ARGS) { UNUSED; chk("id", n, 1, 1); return V_int(IS_OBJ(a[0]) ? (int64_t)(uintptr_t)a[0].o : a[0].i); }
@@ -522,13 +716,9 @@ static Value bi_super(ARGS) {
 
 static Value bi_exit(ARGS) {
   UNUSED; chk("exit", n, 0, 1);
-  fflush(stdout);
-  int code = 0;
-  if (n == 1) {
-    if (a[0].t == T_INT) code = (int)a[0].i;
-    else if (a[0].t != T_NONE) { Str *s = val_str(a[0]); fprintf(stderr, "%s\n", s->s); odec(s); code = 1; }
-  }
-  exit(code);
+  Value *c = dict_find_cstr(g_builtins, "SystemExit");
+  Value exc = call_value(*c, a, n, NULL);
+  throw_value(exc);
 }
 
 static Value bi_open(ARGS) {
@@ -543,7 +733,7 @@ static Value bi_open(ARGS) {
   FILE *fp = fopen(path->s, m);
   if (!fp) {
     int e = errno;
-    throw_error(e == ENOENT ? "FileNotFoundError" : "OSError", "[Errno %d] %s: '%s'", e, strerror(e), path->s);
+    throw_errno(e, path->s, NULL);
   }
   return make_file(fp);
 }
@@ -553,14 +743,14 @@ static Value bi_read(ARGS) {
   UNUSED; chk("read", n, 1, 1);
   Str *path = need_str(a[0], "read() path");
   int64_t len; char *src = read_file(path->s, &len);
-  if (!src) { int e = errno; throw_error(e == ENOENT ? "FileNotFoundError" : "OSError", "[Errno %d] %s: '%s'", e, strerror(e), path->s); }
+  if (!src) { int e = errno; throw_errno(e, path->s, NULL); }
   Value v = V_strn(src, (int)len); free(src); return v;
 }
 static Value bi_write(ARGS) {
   UNUSED; chk("write", n, 2, 2);
   Str *path = need_str(a[0], "write() path"), *text = need_str(a[1], "write() text");
   FILE *fp = fopen(path->s, "wb");
-  if (!fp) { int e = errno; throw_error("OSError", "[Errno %d] %s: '%s'", e, strerror(e), path->s); }
+  if (!fp) { int e = errno; throw_errno(e, path->s, NULL); }
   fwrite(text->s, 1, text->len, fp); fclose(fp);
   return V_int(text->cplen);
 }
@@ -582,7 +772,7 @@ static Value bi_help(ARGS) {
        "               isinstance abs min max sum sorted reversed enumerate zip map\n"
        "               filter any all round divmod pow chr ord hex bin oct repr\n"
        "               hasattr getattr setattr callable open read write globals exit\n"
-       "  modules    : math time random sys os  (or your own .cpy files)\n"
+       "  modules    : math time random sys os  (or your own .cpi files)\n"
        "\n"
        "  read(path) / write(path, text) are shortcuts for whole-file I/O.\n"
        "  Full reference: docs/language.md and docs/builtins.md");
@@ -645,9 +835,21 @@ static Value bi_ordereddict(ARGS) { return dict_kind(DK_ORDERED, V_none(), a, n,
 
 static Value bi_issubclass(ARGS) {
   UNUSED; chk("issubclass", n, 2, 2);
+  if (a[0].t == T_BUILTIN) {
+    const char *n0 = builtin_type_name(a[0]);
+    if (!n0) throw_error("TypeError", "issubclass() arg 1 must be a class");
+    const char *n1 = a[1].t == T_BUILTIN ? builtin_type_name(a[1]) : (a[1].t == T_CLASS ? ((Class *)a[1].o)->name->s : NULL);
+    if (!n1) return V_bool(0);
+    return V_bool(!strcmp(n0, n1) || !strcmp(n1, "object") || (!strcmp(n0, "bool") && !strcmp(n1, "int")));
+  }
   if (a[0].t != T_CLASS) throw_error("TypeError", "issubclass() arg 1 must be a class");
   Class *c = (Class *)a[0].o;
   if (a[1].t == T_TUPLE) { List *l = (List *)a[1].o; for (int i = 0; i < l->len; i++) if (l->items[i].t == T_CLASS && class_is_subclass(c, (Class *)l->items[i].o)) return V_bool(1); return V_bool(0); }
+  if (a[1].t == T_BUILTIN) {
+    const char *nm = builtin_type_name(a[1]);
+    if (nm) for (int i = 0; i < c->nmro; i++) { Value *b = dict_find_cstr(c->mro[i]->attrs, "_cpy_base"); if (b && b->t == T_STR && !strcmp(((Str *)b->o)->s, nm)) return V_bool(1); }
+    return V_bool(0);
+  }
   if (a[1].t != T_CLASS) throw_error("TypeError", "issubclass() arg 2 must be a class");
   Class *b = (Class *)a[1].o;
   if (!b->base && b->nmro == 1 && !strcmp(b->name->s, "object")) return V_bool(1);
@@ -714,4 +916,6 @@ void builtins_init(void) {
     for (unsigned i = 0; i < sizeof om / sizeof om[0]; i++) { Value bv = new_builtin(om[i].n, om[i].f); dict_set_cstr(object_methods, om[i].n, bv); decref(bv); } }
   reg_builtin("globals", bi_globals); reg_builtin("vars", bi_globals); reg_builtin("help", bi_help);
   methods_init();
+  evalx_init();
+  reg_builtin("_make_class", bi_make_class); reg_builtin("_instantiate", bi_instantiate);
 }

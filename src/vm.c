@@ -49,7 +49,9 @@ enum {
   VM_EXEC,     /* n=stmt b=break target(-1) c=continue target(-1)                */
   VM_FORPREP,  /* a=base of 3 temps b=iterable                                   */
   VM_FORNEXT,  /* a=base b=target local slot or -1 (then n=target) d=exit        */
-  VM_CLR       /* a=temp to release                                              */
+  VM_CLR,      /* a=temp to release                                              */
+  VM_UNPACK,   /* a=src b=n c=first of n consecutive temps: iterable -> temps    */
+  VM_TAKE      /* a=dst local b=src temp: move (steal) the value, temp -> undef  */
 };
 
 typedef struct { int op, sub, a, b, c, d, line; Node *n; } Ins;
@@ -318,6 +320,25 @@ static void cstmt(C *c, Node *n) {
       emit(c, VM_SETIDX, 0, ro, ri, rv, n);
       break;
     }
+    if (n->nv == 1 && (n->v[0]->k == N_TUPLE || n->v[0]->k == N_LIST) && n->v[0]->nv >= 2 && n->v[0]->nv <= 8) {
+      Node *t = n->v[0]; int k = t->nv, ok = 1;
+      for (int i = 0; i < k; i++) if (t->v[i]->k != N_NAME || t->v[i]->rk != RK_LOCAL) ok = 0;
+      if (ok) {
+        int base = c->nlocals + c->ntmp;
+        for (int i = 0; i < k; i++) newtmp(c);               /* k consecutive temps */
+        Node *rhs = n->a; int lit = (rhs->k == N_TUPLE || rhs->k == N_LIST) && rhs->nv == k;
+        if (lit) for (int i = 0; i < k; i++) if (rhs->v[i]->k == N_STAR) lit = 0;
+        if (lit) {
+          /* a, b = b, a+b : evaluate every right-hand item into its own temp first, then move */
+          for (int i = 0; i < k; i++) cexpr(c, rhs->v[i], base + i);
+        } else {
+          int r = cexpr(c, rhs, -1);
+          emit(c, VM_UNPACK, 0, r, k, base, n);
+        }
+        for (int i = 0; i < k; i++) emit(c, VM_TAKE, 0, t->v[i]->ri, base + i, 0, n);
+        break;
+      }
+    }
     int r = cexpr(c, n->a, -1);
     for (int i = 0; i < n->nv; i++) emit(c, VM_ASSIGN, 0, r, 0, 0, n->v[i]);
     break;
@@ -363,10 +384,19 @@ static void cstmt(C *c, Node *n) {
     newtmp(c); newtmp(c); newtmp(c);               /* cur/iterator, stop, step: live for the whole loop */
     int rs = cexpr(c, n->b, -1);
     emit(c, VM_FORPREP, 0, base, rs, 0, n);
-    int top = c->ncode; lp.cont = top;
     Node *t = n->a;
-    int fn = emit(c, VM_FORNEXT, 0, base, (t->k == N_NAME && t->rk == RK_LOCAL) ? t->ri : -1, 0, t);
+    /* for a, b in ...: next item -> temp, then unpack straight into the locals (no tree-walker assign) */
+    int tup = (t->k == N_TUPLE || t->k == N_LIST) && t->nv >= 2 && t->nv <= 8;
+    if (tup) for (int i = 0; i < t->nv; i++) if (t->v[i]->k != N_NAME || t->v[i]->rk != RK_LOCAL) tup = 0;
+    int xt = -1, ubase = 0;
+    if (tup) { xt = newtmp(c); ubase = c->nlocals + c->ntmp; for (int i = 0; i < t->nv; i++) newtmp(c); }
+    int top = c->ncode; lp.cont = top;
+    int fn = emit(c, VM_FORNEXT, 0, base, tup ? xt : (t->k == N_NAME && t->rk == RK_LOCAL) ? t->ri : -1, 0, t);
     Lbl Lexit = {0}; lbl_add(&Lexit, fn, 0);
+    if (tup) {
+      emit(c, VM_UNPACK, 1, xt, t->nv, ubase, n);       /* sub=1: release the item tuple after unpacking */
+      for (int i = 0; i < t->nv; i++) emit(c, VM_TAKE, 0, t->v[i]->ri, ubase + i, 0, n);
+    }
     cloop_body(c, n->v, n->nv, &lp);
     emit(c, VM_JMP, 0, 0, 0, 0, n); c->code[c->ncode - 1].d = top;
     lbl_bind(c, &Lexit);
@@ -472,6 +502,22 @@ static void __attribute__((noinline, noreturn)) vm_unbound(VMCode *vc, const Ins
 #define RD(r)  ((r) >= 0 ? S[r] : K[~(r)])
 #define RDU(r) ({ Value _v = RD(r); if (_v.t == T_UNDEF) vm_unbound(vc, I, (r)); _v; })
 #define SETR(r, v) do { Value _n = (v); Value *_p = &S[(r)]; Value _o = *_p; *_p = _n; decref(_o); } while (0)
+
+static void __attribute__((noinline)) vm_unpack_slow(Value src, int k, Value *dst) {
+  if (src.t == T_INT || src.t == T_FLOAT || src.t == T_BOOL || src.t == T_NONE || src.t == T_BIGINT)
+    throw_error("TypeError", "cannot unpack non-iterable %s object", type_name(src));
+  incref(src);
+  Value small[8]; int cnt = 0, extra = 0; Value x;
+  Iter it; iter_init(&it, src);
+  while (iter_next(&it, &x)) { if (cnt >= k) { decref(x); extra = 1; break; } small[cnt++] = x; }
+  iter_done(&it); decref(src);
+  if (extra || cnt != k) {
+    int got = cnt; for (int i = 0; i < cnt; i++) decref(small[i]);
+    if (got < k) throw_error("ValueError", "not enough values to unpack (expected %d, got %d)", k, got);
+    throw_error("ValueError", "too many values to unpack (expected %d)", k);
+  }
+  for (int i = 0; i < k; i++) { Value o = dst[i]; dst[i] = small[i]; decref(o); }
+}
 
 int vm_run(VMCode *vc, Env *env) {
   Value *S = env->slots; const Value *K = vc->consts; const Ins *code = vc->code; const Ins *ip = code;
@@ -723,6 +769,20 @@ int vm_run(VMCode *vc, Env *env) {
       break;
     }
     case VM_CLR: { Value o = S[I->a]; S[I->a] = V_undef(); decref(o); break; }
+    case VM_TAKE: { Value v = S[I->b]; S[I->b] = V_undef(); SETR(I->a, v); break; }
+    case VM_UNPACK: {
+      Value src = RDU(I->a); int k = I->b;
+      if ((src.t == T_TUPLE || src.t == T_LIST) && ((List *)src.o)->len == k) {
+        List *l = (List *)src.o;
+        for (int i = 0; i < k; i++) { Value v = l->items[i]; incref(v); SETR(I->c + i, v); }
+        if (I->sub) { S[I->a] = V_undef(); decref(src); }
+        break;
+      }
+      g_line = I->line;
+      vm_unpack_slow(src, k, &S[I->c]);              /* out of line: keeps vm_run's frame free of local arrays */
+      if (I->sub) { Value o = S[I->a]; S[I->a] = V_undef(); decref(o); }
+      break;
+    }
     default: throw_error("SystemError", "bad VM opcode %d", I->op);
     }
   next: ;

@@ -14,7 +14,7 @@ override_dh_auto_install:
 	# aotc wrapper: points at packaged selfhost sources
 	install -d debian/cpy/usr/share/cpy/selfhost
 	cp -a selfhost/. debian/cpy/usr/share/cpy/selfhost/
-	printf '%s\n' '#!/bin/sh' 'exec /usr/bin/cpy /usr/share/cpy/selfhost/aotc.cpy "$$@"' \
+	printf '%s\n' '#!/bin/sh' 'exec /usr/bin/cpy /usr/share/cpy/selfhost/aotc.cpi "$$@"' \
 	  > debian/cpy/usr/bin/aotc
 	chmod 0755 debian/cpy/usr/bin/aotc
 

@@ -74,7 +74,7 @@ def main():
     bad = 0
     for seed in range(s0, s0 + n):
         src = gen(seed)
-        path = '/tmp/cpy_toplevel_fz.cpy'
+        path = '/tmp/cpy_toplevel_fz.cpi'
         open(path, 'w').write(src)
         try:
             a = subprocess.run([BIN, '--no-vm', path], capture_output=True, text=True, timeout=10)
@@ -84,7 +84,7 @@ def main():
             continue
         if (a.stdout, a.stderr, a.returncode) != (b.stdout, b.stderr, b.returncode):
             bad += 1
-            open('/tmp/cpy_toplevel_bad_%d.cpy' % seed, 'w').write(src)
+            open('/tmp/cpy_toplevel_bad_%d.cpi' % seed, 'w').write(src)
             print('MISMATCH seed', seed)
             print(' tw:', (a.stdout + a.stderr)[:200])
             print(' vm:', (b.stdout + b.stderr)[:200])

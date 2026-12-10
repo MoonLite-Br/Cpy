@@ -1,11 +1,8 @@
 # Behaviour specific to cpy (checked by hand, not compared with CPython).
-# 1. integers are 64-bit: overflow raises OverflowError instead of growing
+# 1. integers are arbitrary precision: int64 overflow promotes to a big int
 def check(name, f):
-    try:
-        f()
-        print(name, "no error")
-    except OverflowError:
-        print(name, "-> OverflowError")
+    r = f()
+    print(name, "->", r, type(r).__name__)
 check("2 ** 63", lambda: 2 ** 63)
 check("max + 1", lambda: 9223372036854775807 + 1)
 check("min - 1", lambda: -9223372036854775807 - 2)
@@ -14,18 +11,13 @@ check("1 << 63", lambda: 1 << 63)
 check("2 ** 62", lambda: 2 ** 62)
 def big():
     return 2 ** 64
-try:
-    big()
-except OverflowError as e:
-    print("OverflowError:", e)
-try:
-    print(9223372036854775807 + 1)
-except OverflowError:
-    print("add overflow")
-try:
-    x = 3037000500 * 3037000500
-except OverflowError:
-    print("mul overflow")
+print(big())
+print(9223372036854775807 + 1)
+x = 3037000500 * 3037000500
+print(x, x - 9223372036854775808 + 1 == 1, (x - 1) // 3037000500)
+print(2 ** 100, -(2 ** 100), 10 ** 30 // 7, 10 ** 30 % 7, divmod(-10 ** 30, 7))
+print(hex(2 ** 70), bin(-5), f"{2 ** 70:,}", int("123456789012345678901234567890") + 1)
+print(len(str(3 ** 2000)), 3 ** 2000 % 1000007, pow(7, 10 ** 20, 1000000007))
 print(2 ** 62 + (2 ** 62 - 1))
 # 2. error messages
 def show(f):

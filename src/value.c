@@ -2,19 +2,38 @@
 #include "cpy.h"
 
 /* ------------------------------------------------------------ memory */
+/* Out-of-memory handling: inside a try block a failed allocation raises a
+ * catchable MemoryError (a small emergency reserve is released so the
+ * exception object itself can be built); with no handler, or if the failure
+ * repeats while the error is being raised, it is fatal as before. */
+#define OOM_RESERVE (256 * 1024)
+static void *g_oom_reserve;
+int g_oom_active;
+void oom_init(void) { if (!g_oom_reserve) g_oom_reserve = malloc(OOM_RESERVE); }
+void oom_rearm(void) { g_oom_active = 0; if (!g_oom_reserve) g_oom_reserve = malloc(OOM_RESERVE); }
+void oom_fail(void) {
+  if (g_handler && g_oom_reserve && !g_oom_active) {
+    g_oom_active = 1;
+    free(g_oom_reserve); g_oom_reserve = NULL;
+    throw_error("MemoryError", "out of memory");
+  }
+  fflush(stdout);
+  fputs("cpy: out of memory\n", stderr);
+  exit(1);
+}
 void *xmalloc(size_t n) {
   void *p = malloc(n ? n : 1);
-  if (!p) { fputs("cpy: out of memory\n", stderr); exit(1); }
+  if (!p) oom_fail();
   return p;
 }
 void *xrealloc(void *p, size_t n) {
-  p = realloc(p, n ? n : 1);
-  if (!p) { fputs("cpy: out of memory\n", stderr); exit(1); }
-  return p;
+  void *q = realloc(p, n ? n : 1);
+  if (!q) oom_fail();   /* the old block stays valid and owned by the caller */
+  return q;
 }
 void *xcalloc(size_t a, size_t b) {
   void *p = calloc(a ? a : 1, b ? b : 1);
-  if (!p) { fputs("cpy: out of memory\n", stderr); exit(1); }
+  if (!p) oom_fail();
   return p;
 }
 char *xstrdup(const char *s) { size_t n = strlen(s) + 1; char *p = xmalloc(n); memcpy(p, s, n); return p; }
@@ -22,10 +41,12 @@ char *xstrdup(const char *s) { size_t n = strlen(s) + 1; char *p = xmalloc(n); m
 /* -------------------------------------------------------------- Buf */
 void buf_init(Buf *b) { b->p = NULL; b->len = 0; b->cap = 0; }
 static void buf_need(Buf *b, int add) {
+  if (add < 0 || (int64_t)b->len + add + 1 > INT32_MAX - 32) throw_error("MemoryError", "string too large");
   if (b->len + add + 1 > b->cap) {
-    int nc = b->cap ? b->cap * 2 : 64;
-    while (nc < b->len + add + 1) nc *= 2;
-    b->p = xrealloc(b->p, nc); b->cap = nc;
+    int64_t nc = b->cap ? (int64_t)b->cap * 2 : 64;
+    while (nc < (int64_t)b->len + add + 1) nc *= 2;
+    if (nc > INT32_MAX - 16) nc = INT32_MAX - 16;
+    b->p = xrealloc(b->p, (size_t)nc); b->cap = (int)nc;
   }
 }
 void buf_add(Buf *b, const char *s, int n) {
@@ -85,8 +106,14 @@ Str *str_new(const char *s, int len) {
   o->h.rc = 1; o->h.type = T_STR; o->len = len; o->hash = 0;
   if (len) memcpy(o->s, s, len);
   o->s[len] = 0;
-  int ascii = 1, cp = 0;
-  for (int i = 0; i < len; i++) {
+  int ascii = 1, cp = 0, i = 0;
+  /* 8 bytes at a time while the data is pure ASCII (the overwhelmingly common case) */
+  for (; i + 8 <= len; i += 8) {
+    uint64_t w; memcpy(&w, s + i, 8);
+    if (w & 0x8080808080808080ULL) break;
+    cp += 8;
+  }
+  for (; i < len; i++) {
     unsigned char c = (unsigned char)s[i];
     if (c >= 0x80) ascii = 0;
     if ((c & 0xC0) != 0x80) cp++;
@@ -101,6 +128,7 @@ Str *str_new(const char *s, int len) {
  * (already-known) ascii/cplen. This is what makes `s = s + x` in a loop
  * cost the same per byte as `s += x` instead of ~4x more. */
 Str *str_concat(Str *x, Str *y) {
+  if ((int64_t)x->len + y->len > INT32_MAX - 16) throw_error("MemoryError", "string too large");
   Str *o = xmalloc(sizeof(Str) + x->len + y->len + 1);
   o->h.rc = 1; o->h.type = T_STR; o->len = x->len + y->len; o->hash = 0;
   memcpy(o->s, x->s, x->len);
@@ -148,6 +176,7 @@ Str *intern(const char *s, int len) {
 
 /* ------------------------------------------------------------- List */
 List *list_new(int cap) {
+  if (cap < 0) throw_error("MemoryError", "list too large");
   List *l = xmalloc(sizeof(List));
   l->h.rc = 1; l->h.type = T_LIST; l->len = 0; l->cap = cap;
   l->items = cap ? xmalloc(cap * sizeof(Value)) : NULL;
@@ -155,8 +184,9 @@ List *list_new(int cap) {
 }
 void list_append_own(List *l, Value v) {
   if (l->len >= l->cap) {
-    l->cap = l->cap ? l->cap * 2 : 4;
-    l->items = xrealloc(l->items, l->cap * sizeof(Value));
+    if (l->cap > INT32_MAX / 4) throw_error("MemoryError", "list too large");
+    int nc = l->cap ? l->cap * 2 : 4;
+    l->items = xrealloc(l->items, (size_t)nc * sizeof(Value)); l->cap = nc;
   }
   l->items[l->len++] = v;
 }
@@ -177,8 +207,10 @@ uint32_t val_hash(Value v) {
   switch (v.t) {
   case T_NONE: return 0x9e3779b9u;
   case T_BOOL: case T_INT: return mix((uint64_t)v.i);
+  case T_BIGINT: return big_hash(v);
   case T_FLOAT: {
     if (v.d == floor(v.d) && fabs(v.d) < 9.2e18) return mix((uint64_t)(int64_t)v.d);
+    if (v.d == floor(v.d) && isfinite(v.d)) { Value t = big_from_double(v.d); uint32_t h = big_hash(t); decref(t); return h; }
     uint64_t b; memcpy(&b, &v.d, 8); return mix(b);
   }
   case T_STR: return str_hash((Str *)v.o);
@@ -206,6 +238,12 @@ uint32_t val_hash(Value v) {
 }
 
 /* --------------------------------------------------------- equality */
+/* bigint -> double, saturating to +-inf instead of raising (comparisons only) */
+static double big_to_double_sat(Value v) {
+  int64_t bits = big_bit_length(v);
+  if (bits >= 1024) return big_sign(v) < 0 ? -HUGE_VAL : HUGE_VAL;
+  return big_to_double(v);
+}
 static double num_d(Value v) { return v.t == T_FLOAT ? v.d : (double)v.i; }
 int inst_eq_hook(Value a, Value b);
 
@@ -216,12 +254,15 @@ int val_eq(Value a, Value b) {
     return a.i == b.i;
   }
   if (a.t != b.t) {
+    if (a.t == T_BIGINT && b.t == T_FLOAT) return big_eq_float(a, b.d);
+    if (b.t == T_BIGINT && a.t == T_FLOAT) return big_eq_float(b, a.d);
     if (a.t == T_INST) return inst_eq_hook(a, b);
     if (b.t == T_INST) return inst_eq_hook(b, a);
     return 0;
   }
   switch (a.t) {
   case T_NONE: return 1;
+  case T_BIGINT: return big_cmp(a, b) == 0;
   case T_STR: {
     Str *x = (Str *)a.o, *y = (Str *)b.o;
     return x == y || (x->len == y->len && memcmp(x->s, y->s, x->len) == 0);
@@ -274,6 +315,7 @@ static int key_eq(Value a, Value b) {
     return x == y || (x->len == y->len && memcmp(x->s, y->s, x->len) == 0);
   }
   if (IS_NUM(a) && IS_NUM(b)) return val_eq(a, b);
+  if ((a.t == T_BIGINT && (b.t == T_BIGINT || b.t == T_FLOAT)) || (b.t == T_BIGINT && a.t == T_FLOAT)) return val_eq(a, b);
   if (a.t != b.t) return 0;
   if (a.t == T_TUPLE || a.t == T_NONE || a.t == T_SET) return val_eq(a, b);
   if (a.t == T_INST) return a.o == b.o || val_eq(a, b);
@@ -312,6 +354,29 @@ static void dict_rebuild(Dict *d) {
 Value *dict_find(Dict *d, Value key) {
   int ix = dict_lookup(d, key, val_hash(key));
   return ix < 0 ? NULL : &d->e[ix].val;
+}
+/* same as dict_find / dict_set, but the caller already knows the key's hash (it is stored in every entry) */
+Value *dict_find_h(Dict *d, Value key, uint32_t h) {
+  int ix = dict_lookup(d, key, h);
+  return ix < 0 ? NULL : &d->e[ix].val;
+}
+void dict_set_h(Dict *d, Value key, Value val, uint32_t h) {
+  int ix = dict_lookup(d, key, h);
+  if (ix >= 0) { Value old = d->e[ix].val; d->e[ix].val = inc(val); decref(old); return; }
+  if (d->n >= d->cap) dict_rebuild(d);
+  DEntry *e = &d->e[d->n];
+  e->key = inc(key); e->val = inc(val); e->hash = h;
+  uint32_t mask = d->icap - 1, i = h & mask;
+  while (d->idx[i] != -1) i = (i + 1) & mask;
+  d->idx[i] = d->n; d->n++; d->live++;
+}
+/* pre-size a fresh dict/set for about n entries so bulk fills never rehash */
+void dict_reserve(Dict *d, int n) {
+  if (d->n != 0 || d->e || n < 8) return;
+  int nc = 8; while (nc < n + n / 2 + 2) nc *= 2;
+  d->e = xmalloc((size_t)nc * sizeof(DEntry)); d->cap = nc;
+  d->icap = nc * 2; d->idx = xmalloc((size_t)d->icap * sizeof(int));
+  for (int i = 0; i < d->icap; i++) d->idx[i] = -1;
 }
 Value *dict_find_str(Dict *d, Str *s) {
   int ix = dict_lookup(d, V_obj(s, T_STR), str_hash(s));
@@ -477,6 +542,13 @@ static const char *dunder_for(int op) {
 }
 
 int val_cmpop(int op, Value a, Value b) {
+  if (a.t == T_BIGINT || b.t == T_BIGINT) {
+    if (IS_INTV(a) && IS_INTV(b)) return cmp_result(op, big_cmp(a, b));
+    if ((a.t == T_BIGINT && b.t == T_FLOAT) || (b.t == T_BIGINT && a.t == T_FLOAT)) {
+      double x = a.t == T_BIGINT ? big_to_double_sat(a) : a.d, y = b.t == T_BIGINT ? big_to_double_sat(b) : b.d;
+      switch (op) { case C_LT: return x < y; case C_LE: return x <= y; case C_GT: return x > y; default: return x >= y; }
+    }
+  }
   if (IS_NUM(a) && IS_NUM(b)) {
     if (a.t == T_FLOAT || b.t == T_FLOAT) {
       double x = num_d(a), y = num_d(b);
@@ -533,6 +605,28 @@ void fmt_float(double d, char *out) {
   for (p = 1; p <= 17; p++) {
     snprintf(buf, sizeof buf, "%.*e", p - 1, d);
     if (strtod(buf, NULL) == d) break;
+    /* printf rounds to the *nearest* p-digit decimal, but the shortest round-tripping string
+     * can be its neighbour (e.g. 2**-97 -> ...095e-30, not ...0944e-30): try last digit +-1 */
+    {
+      char *e = strchr(buf, 'e'); int neg = buf[0] == '-';
+      if (e) {
+        uint64_t M = 0; int nd = 0;
+        for (char *q = buf + neg; q < e; q++) if (*q != '.') { M = M * 10 + (uint64_t)(*q - '0'); nd++; }
+        int ex = atoi(e + 1); uint64_t lo = 1; for (int k = 1; k < nd; k++) lo *= 10;
+        int done = 0;
+        for (int dlt = -1; dlt <= 1 && !done; dlt += 2) {
+          uint64_t M2 = dlt < 0 ? M - 1 : M + 1; int ex2 = ex;
+          if (dlt < 0 && M < lo + 1) continue;
+          if (dlt > 0 && M2 >= lo * 10) { M2 = lo; ex2++; }
+          char cand[64]; int w = 0; char ds[24]; snprintf(ds, sizeof ds, "%llu", (unsigned long long)M2);
+          if (neg) cand[w++] = '-';
+          cand[w++] = ds[0]; if (nd > 1) { cand[w++] = '.'; for (int k = 1; k < nd; k++) cand[w++] = ds[k]; }
+          snprintf(cand + w, sizeof cand - w, "e%+d", ex2);
+          if (strtod(cand, NULL) == d) { memcpy(buf, cand, strlen(cand) + 1); done = 1; }
+        }
+        if (done) break;
+      }
+    }
   }
   const char *s = buf; int neg = 0;
   if (*s == '-') { neg = 1; s++; }
@@ -587,6 +681,7 @@ static void repr_into(Buf *b, Value v, int depth) {
   case T_NONE: buf_adds(b, "None"); break;
   case T_BOOL: buf_adds(b, v.i ? "True" : "False"); break;
   case T_INT: buf_add_int(b, v.i); break;
+  case T_BIGINT: big_repr(b, v); break;
   case T_FLOAT: { char t[48]; fmt_float(v.d, t); buf_adds(b, t); break; }
   case T_STR: repr_str(b, (Str *)v.o); break;
   case T_LIST: {
@@ -660,7 +755,14 @@ static void repr_into(Buf *b, Value v, int depth) {
     else if (is_type) buf_addf(b, "<class '%s'>", nm); else buf_addf(b, "<built-in function %s>", nm);
     break;
   }
-  case T_CLASS: buf_addf(b, "<class '%s'>", ((Class *)v.o)->name->s); break;
+  case T_CLASS: {
+    Value out;
+    if (((Class *)v.o)->meta && meta_dunder(v, "__repr__", NULL, 0, &out)) {
+      if (out.t == T_STR) buf_add(b, ((Str *)out.o)->s, ((Str *)out.o)->len);
+      decref(out); break;
+    }
+    buf_addf(b, "<class '%s'>", ((Class *)v.o)->name->s); break;
+  }
   case T_INST: {
     Value out;
     if (call_dunder(v, "__repr__", NULL, 0, &out)) {
@@ -701,6 +803,7 @@ void iter_init(Iter *it, Value seq) {
   case T_LIST: case T_TUPLE: case T_STR: case T_DICT: case T_SET: case T_RANGE: case T_FILE: case T_ITER: case T_GEN: break;
   case T_INST: it->seq = make_iterator(seq); it->i = 0; return;
   case T_CLASS: {
+    { Value out; if (((Class *)seq.o)->meta && meta_dunder(seq, "__iter__", NULL, 0, &out)) { it->seq = make_iterator(out); decref(out); it->i = 0; return; } }
     Value ml = class_member_list(seq);
     if (ml.t == T_UNDEF) throw_error("TypeError", "'type' object is not iterable");
     it->seq = ml; it->i = 0; return;
@@ -791,6 +894,12 @@ static Value pad_str(const char *body, int len, int width, char fill, char align
 }
 
 Value format_value(Value v, const char *spec) {
+  if (v.t == T_INST && spec && *spec) {
+    Value sp = V_str(spec), out;
+    if (call_dunder(v, "__format__", &sp, 1, &out)) { decref(sp); return out; }
+    decref(sp);
+    throw_error("TypeError", "unsupported format string passed to %s.__format__", type_name(v));
+  }
   if (!spec || !*spec) { Str *s = val_str(v); return V_obj(s, T_STR); }
   char fill = ' ', align = 0, sign = '-', type = 0; int zero = 0, width = 0, prec = -1, comma = 0;
   const char *p = spec;
@@ -806,23 +915,16 @@ Value format_value(Value v, const char *spec) {
   if (*p) throw_error("ValueError", "Invalid format specifier '%s'", spec);
   Buf b; buf_init(&b);
   int numeric = 0;
-  if (v.t == T_INT || v.t == T_BOOL) {
+  if (v.t == T_INT || v.t == T_BOOL || v.t == T_BIGINT) {
     numeric = 1;
-    long long x = (long long)v.i;
-    if (type == 0 || type == 'd' || type == 'n') buf_addf(&b, "%lld", x);
-    else if (type == 'x') buf_addf(&b, "%llx", x);
-    else if (type == 'X') buf_addf(&b, "%llX", x);
-    else if (type == 'o') buf_addf(&b, "%llo", x);
-    else if (type == 'b') {
-      unsigned long long u = x < 0 ? (unsigned long long)(-x) : (unsigned long long)x;
-      char t[80]; int n = 0; if (!u) t[n++] = '0';
-      while (u) { t[n++] = '0' + (u & 1); u >>= 1; }
-      if (x < 0) buf_addc(&b, '-');
-      while (n) buf_addc(&b, t[--n]);
-    }
-    else if (type == 'c') { buf_addc(&b, (char)x); numeric = 0; }
+    if (type == 0 || type == 'd' || type == 'n') big_to_buf(&b, v, 10, 0);
+    else if (type == 'x') big_to_buf(&b, v, 16, 0);
+    else if (type == 'X') big_to_buf(&b, v, 16, 1);
+    else if (type == 'o') big_to_buf(&b, v, 8, 0);
+    else if (type == 'b') big_to_buf(&b, v, 2, 0);
+    else if (type == 'c') { if (v.t == T_BIGINT) throw_error("OverflowError", "Python int too large to convert to C int"); buf_addc(&b, (char)v.i); numeric = 0; }
     else if (strchr("feEgG%", type)) {
-      double d = (double)x; int pr = prec < 0 ? 6 : prec;
+      double d = v.t == T_BIGINT ? big_to_double(v) : (double)v.i; int pr = prec < 0 ? 6 : prec;
       if (type == '%') buf_addf(&b, "%.*f%%", pr, d * 100); else { char f[8] = {'%', '.', '*', type, 0}; buf_addf(&b, f, pr, d); }
     } else throw_error("ValueError", "Unknown format code '%c' for object of type 'int'", type);
   } else if (v.t == T_FLOAT) {
@@ -873,13 +975,32 @@ Value str_percent(Str *fmt, Value args) {
     if (i >= fmt->len) { free(b.p); throw_error("ValueError", "incomplete format"); }
     if (s[i] == '%') { buf_addc(&b, '%'); continue; }
     char flags[8]; int nf = 0; int width = -1, prec = -1;
+    Value keyed = V_undef(); int haskey = 0;
+    if (s[i] == '(') {
+      int e = i + 1, dep = 1; while (e < fmt->len && dep) { if (s[e] == '(') dep++; else if (s[e] == ')') dep--; e++; }
+      if (dep) { free(b.p); throw_error("ValueError", "incomplete format key"); }
+      if (args.t != T_DICT) { free(b.p); throw_error("TypeError", "format requires a mapping"); }
+      Value kv = V_strn(s + i + 1, e - i - 2); Value *fv = dict_find((Dict *)args.o, kv);
+      if (!fv) { free(b.p); throw_keyerror(kv); }
+      decref(kv); keyed = *fv; haskey = 1; i = e;
+    }
     while (i < fmt->len && strchr("-+ 0#", s[i]) && nf < 7) flags[nf++] = s[i++];
+    if (i < fmt->len && s[i] == '*') {
+      if (ai >= argc || !IS_INTV(argv[ai])) { free(b.p); throw_error("TypeError", "* wants int"); }
+      width = (int)argv[ai++].i; i++;
+      if (width < 0) { width = -width; if (nf < 7) flags[nf++] = '-'; }
+    }
     flags[nf] = 0;
     if (i < fmt->len && isdigit((unsigned char)s[i])) { width = 0; while (isdigit((unsigned char)s[i])) width = width * 10 + (s[i++] - '0'); }
-    if (i < fmt->len && s[i] == '.') { i++; prec = 0; while (isdigit((unsigned char)s[i])) prec = prec * 10 + (s[i++] - '0'); }
+    if (i < fmt->len && s[i] == '.') {
+      i++; prec = 0;
+      if (s[i] == '*') { if (ai >= argc || !IS_INTV(argv[ai])) { free(b.p); throw_error("TypeError", "* wants int"); } prec = (int)argv[ai++].i; i++; }
+      else while (isdigit((unsigned char)s[i])) prec = prec * 10 + (s[i++] - '0');
+    }
+    flags[nf] = 0;
     char t = s[i];
-    if (ai >= argc) { free(b.p); throw_error("TypeError", "not enough arguments for format string"); }
-    Value a = argv[ai++];
+    if (!haskey && ai >= argc) { free(b.p); throw_error("TypeError", "not enough arguments for format string"); }
+    Value a = haskey ? keyed : argv[ai++];
     int left = strchr(flags, '-') != NULL;
     char tmp[64], f[32];
     if (t == 's' || t == 'r') {
@@ -889,21 +1010,34 @@ Value str_percent(Str *fmt, Value args) {
       Value pv = pad_str(st->s, len, width < 0 ? 0 : width, ' ', left ? '<' : '>', 0);
       buf_add(&b, ((Str *)pv.o)->s, ((Str *)pv.o)->len); decref(pv); odec(st);
     } else if (t == 'd' || t == 'i' || t == 'x' || t == 'X' || t == 'o' || t == 'c') {
-      long long x;
-      if (a.t == T_INT || a.t == T_BOOL) x = a.i;
-      else if (a.t == T_FLOAT) x = (long long)a.d;
+      Value iv; int owned = 0;
+      if (IS_INTV(a)) iv = a;
+      else if (a.t == T_FLOAT) {
+        if (isnan(a.d) || isinf(a.d)) { free(b.p); throw_error(isnan(a.d) ? "ValueError" : "OverflowError", "cannot convert float to integer"); }
+        iv = big_from_double(a.d); owned = 1;
+      }
       else { free(b.p); throw_error("TypeError", "%%%c format: a number is required, not %s", t, type_name(a)); }
-      if (t == 'c') { buf_addc(&b, (char)x); continue; }
-      snprintf(f, sizeof f, "%%%s%s%s%s%s", flags, width >= 0 ? "*" : "", prec >= 0 ? ".*" : "", "ll", t == 'i' ? "d" : (char[]){t, 0});
-      int n;
-      if (width >= 0 && prec >= 0) n = snprintf(tmp, sizeof tmp, f, width, prec, x);
-      else if (width >= 0) n = snprintf(tmp, sizeof tmp, f, width, x);
-      else if (prec >= 0) n = snprintf(tmp, sizeof tmp, f, prec, x);
-      else n = snprintf(tmp, sizeof tmp, f, x);
-      buf_add(&b, tmp, n < (int)sizeof tmp ? n : (int)sizeof tmp - 1);
+      if (t == 'c') { if (iv.t == T_BIGINT) { free(b.p); throw_error("OverflowError", "%%c arg not in range(0x110000)"); } buf_addc(&b, (char)iv.i); if (owned) decref(iv); continue; }
+      int base = (t == 'x' || t == 'X') ? 16 : t == 'o' ? 8 : 10;
+      Buf nb; buf_init(&nb);
+      Value mag = big_abs(iv); big_to_buf(&nb, mag, base, t == 'X'); decref(mag);
+      int neg = big_sign(iv) < 0;
+      const char *sgn = neg ? "-" : strchr(flags, '+') ? "+" : strchr(flags, ' ') ? " " : "";
+      const char *alt = !strchr(flags, '#') ? "" : base == 16 ? (t == 'X' ? "0X" : "0x") : base == 8 ? "0o" : "";
+      int nd = nb.len, zeros = prec > nd ? prec - nd : 0;
+      int total = (int)strlen(sgn) + (int)strlen(alt) + zeros + nd, padw = width > total ? width - total : 0;
+      int left = strchr(flags, '-') != NULL, zpad = strchr(flags, '0') != NULL && !left && prec < 0;
+      if (!left && !zpad) for (int k = 0; k < padw; k++) buf_addc(&b, ' ');
+      buf_adds(&b, sgn); buf_adds(&b, alt);
+      if (zpad) for (int k = 0; k < padw; k++) buf_addc(&b, '0');
+      for (int k = 0; k < zeros; k++) buf_addc(&b, '0');
+      buf_add(&b, nb.p, nb.len); free(nb.p);
+      if (left) for (int k = 0; k < padw; k++) buf_addc(&b, ' ');
+      if (owned) decref(iv);
     } else if (strchr("feEgG", t)) {
       double d;
       if (a.t == T_FLOAT) d = a.d; else if (a.t == T_INT || a.t == T_BOOL) d = (double)a.i;
+      else if (a.t == T_BIGINT) d = big_to_double(a);
       else { free(b.p); throw_error("TypeError", "must be real number, not %s", type_name(a)); }
       snprintf(f, sizeof f, "%%%s%s%s%c", flags, width >= 0 ? "*" : "", ".*", t);
       int pr = prec < 0 ? 6 : prec, n;

@@ -35,9 +35,22 @@ Value *builtin_method_raw(Value obj, Str *name) {
   return dict_find_str(t, name);
 }
 
+Dict *int_methods, *float_methods, *bytes_methods_d;
+void methods_late_init(void);
 Value builtin_method(Value obj, Str *name) {
   Dict *t = NULL;
   switch (obj.t) {
+  case T_INT: case T_BOOL: case T_BIGINT:
+    if (name->len <= 11) {
+      if (!strcmp(name->s, "real") || !strcmp(name->s, "numerator")) return obj.t == T_BOOL ? V_int(obj.i) : inc(obj);
+      if (!strcmp(name->s, "imag")) return V_int(0);
+      if (!strcmp(name->s, "denominator")) return V_int(1);
+    }
+    t = int_methods; break;
+  case T_FLOAT:
+    if (!strcmp(name->s, "real")) return obj;
+    if (!strcmp(name->s, "imag")) return V_float(0.0);
+    t = float_methods; break;
   case T_STR: t = str_methods; break;
   case T_LIST: t = list_methods; break;
   case T_TUPLE: t = tuple_methods; break;
@@ -111,6 +124,16 @@ static int cp_is_alpha(int c) {
 }
 /* mode: 0 upper, 1 lower, 2 swapcase, 3 capitalize, 4 title */
 static Value str_case(Str *s, int mode) {
+  if (s->ascii && mode <= 2) {                     /* ASCII: byte table, one allocation, metadata known */
+    Str *o = xmalloc(sizeof(Str) + (size_t)s->len + 1);
+    o->h.rc = 1; o->h.type = T_STR; o->len = s->len; o->ascii = 1; o->cplen = s->cplen; o->hash = 0;
+    const unsigned char *src = (const unsigned char *)s->s; unsigned char *dst = (unsigned char *)o->s;
+    if (mode == 0) for (int i = 0; i < s->len; i++) { unsigned char c = src[i]; dst[i] = (c >= 'a' && c <= 'z') ? c - 32 : c; }
+    else if (mode == 1) for (int i = 0; i < s->len; i++) { unsigned char c = src[i]; dst[i] = (c >= 'A' && c <= 'Z') ? c + 32 : c; }
+    else for (int i = 0; i < s->len; i++) { unsigned char c = src[i]; dst[i] = (c >= 'a' && c <= 'z') ? c - 32 : (c >= 'A' && c <= 'Z') ? c + 32 : c; }
+    dst[s->len] = 0;
+    return V_obj(o, T_STR);
+  }
   Buf b; buf_init(&b); buf_add(&b, "", 0);
   int i = 0, first = 1, start = 1;
   while (i < s->len) {
@@ -158,10 +181,11 @@ static Value s_split(ARGS) {
   if (sepv.t == T_NONE) {
     int i = 0;
     while (i < s->len) {
-      while (i < s->len && isspace((unsigned char)s->s[i])) i++;
+#define SP(c) ((c) == ' ' || ((c) >= '\t' && (c) <= '\r'))
+      while (i < s->len && SP((unsigned char)s->s[i])) i++;
       if (i >= s->len) break;
-      if (maxs >= 0 && out->len >= maxs) { int e = s->len; while (e > i && isspace((unsigned char)s->s[e - 1])) e--; list_append_own(out, V_strn(s->s + i, e - i)); return res; }
-      int j = i; while (j < s->len && !isspace((unsigned char)s->s[j])) j++;
+      if (maxs >= 0 && out->len >= maxs) { int e = s->len; while (e > i && SP((unsigned char)s->s[e - 1])) e--; list_append_own(out, V_strn(s->s + i, e - i)); return res; }
+      int j = i; while (j < s->len && !SP((unsigned char)s->s[j])) j++;
       list_append_own(out, V_strn(s->s + i, j - i)); i = j;
     }
     return res;
@@ -221,11 +245,15 @@ static Value s_rfind(ARGS) { (void)kw; chk("rfind", n, 2, 4); return V_int(find_
 static Value s_index(ARGS) { (void)kw; chk("index", n, 2, 4); int r = find_impl(a, n, 0); if (r < 0) throw_error("ValueError", "substring not found"); return V_int(r); }
 static Value s_rindex(ARGS) { (void)kw; chk("rindex", n, 2, 4); int r = find_impl(a, n, 1); if (r < 0) throw_error("ValueError", "substring not found"); return V_int(r); }
 static Value s_count(ARGS) {
-  UNUSED; chk("count", n, 2, 2);
+  UNUSED; chk("count", n, 2, 4);
   Str *s = SELF, *t = need_str(a[1], "argument");
-  if (t->len == 0) return V_int(s->cplen + 1);
-  int c = 0, i = 0;
-  for (;;) { const char *f = memmem(s->s + i, s->len - i, t->s, t->len); if (!f) break; c++; i = (int)(f - s->s) + t->len; }
+  int start = 0, end = s->len;
+  if (n >= 3 && a[2].t != T_NONE) { int64_t st = need_int(a[2], "start"); if (st < 0) st += s->cplen; if (st < 0) st = 0; if (st > s->cplen) return V_int(0); start = str_cp_offset(s, (int)st); }
+  if (n >= 4 && a[3].t != T_NONE) { int64_t en = need_int(a[3], "end"); if (en < 0) en += s->cplen; if (en < 0) en = 0; if (en > s->cplen) en = s->cplen; end = str_cp_offset(s, (int)en); }
+  if (end < start) return V_int(0);
+  if (t->len == 0) { int cps = 0; for (int i = start; i < end; i++) if (((unsigned char)s->s[i] & 0xC0) != 0x80) cps++; return V_int(cps + 1); }
+  int c = 0, i = start;
+  for (;;) { const char *f = memmem(s->s + i, end - i, t->s, t->len); if (!f) break; c++; i = (int)(f - s->s) + t->len; }
   return V_int(c);
 }
 static int affix(Value *a, int n, int suffix) {
@@ -303,11 +331,17 @@ static Value s_zfill(ARGS) {
   return buf_to_str(&b);
 }
 static Value s_splitlines(ARGS) {
-  UNUSED; Str *s = SELF; List *out = list_new(0); int i = 0;
+  (void)kw; chk("splitlines", n, 1, 2);
+  int keep = 0;
+  if (n > 1) keep = val_truthy(a[1]);
+  else if (kw) { Value *k = kwget(kw, "keepends"); if (k) keep = val_truthy(*k); }
+  Str *s = SELF; List *out = list_new(0); int i = 0;
   while (i < s->len) {
     int j = i; while (j < s->len && s->s[j] != '\n' && s->s[j] != '\r') j++;
-    list_append_own(out, V_strn(s->s + i, j - i));
+    int e = j;
     if (j < s->len && s->s[j] == '\r' && j + 1 < s->len && s->s[j + 1] == '\n') j++;
+    if (e < s->len) e = j + 1;  /* include terminator */
+    list_append_own(out, V_strn(s->s + i, (keep ? e : (j < s->len ? (s->s[j]=='\n' && j>i && s->s[j-1]=='\r' ? j-1 : j) : j)) - i));
     i = j + 1;
   }
   return V_obj(out, T_LIST);
@@ -717,9 +751,14 @@ static Value m_sqrt(ARGS) {
   if (d < 0) throw_error("ValueError", "math domain error");
   return V_float(sqrt(d));
 }
-static Value m_floor(ARGS) { UNUSED; chk("floor", n, 1, 1); if (a[0].t == T_INT || a[0].t == T_BOOL) return V_int(a[0].i); double d = floor(need_num(a[0], "floor()")); if (isnan(d) || isinf(d) || fabs(d) >= 9.2e18) throw_error("OverflowError", "cannot convert float to integer"); return V_int((int64_t)d); }
-static Value m_ceil(ARGS) { UNUSED; chk("ceil", n, 1, 1); if (a[0].t == T_INT || a[0].t == T_BOOL) return V_int(a[0].i); double d = ceil(need_num(a[0], "ceil()")); if (isnan(d) || isinf(d) || fabs(d) >= 9.2e18) throw_error("OverflowError", "cannot convert float to integer"); return V_int((int64_t)d); }
-static Value m_trunc(ARGS) { UNUSED; chk("trunc", n, 1, 1); if (a[0].t == T_INT || a[0].t == T_BOOL) return V_int(a[0].i); return V_int((int64_t)trunc(need_num(a[0], "trunc()"))); }
+static Value float_to_intv(double d) {
+  if (isnan(d)) throw_error("ValueError", "cannot convert float NaN to integer");
+  if (isinf(d)) throw_error("OverflowError", "cannot convert float infinity to integer");
+  return big_from_double(d);   /* exact for any magnitude; immediate int when it fits */
+}
+static Value m_floor(ARGS) { UNUSED; chk("floor", n, 1, 1); if (a[0].t == T_INT || a[0].t == T_BOOL) return V_int(a[0].i); if (a[0].t == T_BIGINT) return inc(a[0]); return float_to_intv(floor(need_num(a[0], "floor()"))); }
+static Value m_ceil(ARGS) { UNUSED; chk("ceil", n, 1, 1); if (a[0].t == T_INT || a[0].t == T_BOOL) return V_int(a[0].i); if (a[0].t == T_BIGINT) return inc(a[0]); return float_to_intv(ceil(need_num(a[0], "ceil()"))); }
+static Value m_trunc(ARGS) { UNUSED; chk("trunc", n, 1, 1); if (a[0].t == T_INT || a[0].t == T_BOOL) return V_int(a[0].i); if (a[0].t == T_BIGINT) return inc(a[0]); return float_to_intv(trunc(need_num(a[0], "trunc()"))); }
 static Value m_log(ARGS) {
   UNUSED; chk("log", n, 1, 2); double d = need_num(a[0], "log()");
   if (d <= 0) throw_error("ValueError", "math domain error");
@@ -736,26 +775,85 @@ static Value m_isnan(ARGS) { UNUSED; chk("isnan", n, 1, 1); return V_bool(isnan(
 static Value m_isinf(ARGS) { UNUSED; chk("isinf", n, 1, 1); return V_bool(isinf(need_num(a[0], "isinf()"))); }
 static Value m_radians(ARGS) { UNUSED; chk("radians", n, 1, 1); return V_float(need_num(a[0], "radians()") * M_PI / 180.0); }
 static Value m_degrees(ARGS) { UNUSED; chk("degrees", n, 1, 1); return V_float(need_num(a[0], "degrees()") * 180.0 / M_PI); }
+static void need_intv(Value v, const char *ctx) {
+  if (!IS_INTV(v)) throw_error("TypeError", "'%s' object cannot be interpreted as an integer", type_name(v));
+  (void)ctx;
+}
 static Value m_gcd(ARGS) {
   UNUSED; chk("gcd", n, 2, 2);
-  int64_t x = need_int(a[0], "gcd()"), y = need_int(a[1], "gcd()");
-  if (x < 0) x = -x; if (y < 0) y = -y;
-  while (y) { int64_t t = x % y; x = y; y = t; }
-  return V_int(x);
+  need_intv(a[0], "gcd()"); need_intv(a[1], "gcd()");
+  if (a[0].t != T_BIGINT && a[1].t != T_BIGINT) {
+    uint64_t x = a[0].i < 0 ? (uint64_t)0 - (uint64_t)a[0].i : (uint64_t)a[0].i;
+    uint64_t y = a[1].i < 0 ? (uint64_t)0 - (uint64_t)a[1].i : (uint64_t)a[1].i;
+    while (y) { uint64_t t = x % y; x = y; y = t; }
+    return x > (uint64_t)INT64_MAX ? big_from_u64(x, 0) : V_int((int64_t)x);
+  }
+  Value x = big_abs(a[0]), y = big_abs(a[1]);
+  while (big_sign(y) != 0) { Value t = binop(OP_MOD, x, y); decref(x); x = y; y = t; }
+  decref(y);
+  return x;
+}
+static Value m_lcm(ARGS) {
+  UNUSED; chk("lcm", n, 2, 2);
+  need_intv(a[0], "lcm()"); need_intv(a[1], "lcm()");
+  if (big_sign(a[0]) == 0 || big_sign(a[1]) == 0) return V_int(0);
+  Value g = m_gcd(a, 2, NULL), pa = big_abs(a[0]), pb = big_abs(a[1]);
+  Value q = binop(OP_FDIV, pa, g), r = binop(OP_MUL, q, pb);
+  decref(g); decref(pa); decref(pb); decref(q);
+  return r;
+}
+/* product of lo..hi (inclusive) by splitting the range: keeps operands balanced so Karatsuba pays off */
+static Value range_prod(int64_t lo, int64_t hi) {
+  if (lo > hi) return V_int(1);
+  if (hi - lo < 8) { Value r = V_int(lo); for (int64_t i = lo + 1; i <= hi; i++) { Value m = V_int(i), t = binop(OP_MUL, r, m); decref(r); r = t; } return r; }
+  int64_t mid = lo + (hi - lo) / 2;
+  Value l = range_prod(lo, mid), r = range_prod(mid + 1, hi), t = binop(OP_MUL, l, r);
+  decref(l); decref(r);
+  return t;
 }
 static Value m_factorial(ARGS) {
   UNUSED; chk("factorial", n, 1, 1); int64_t k = need_int(a[0], "factorial()");
   if (k < 0) throw_error("ValueError", "factorial() not defined for negative values");
-  int64_t r = 1;
-  for (int64_t i = 2; i <= k; i++) if (__builtin_mul_overflow(r, i, &r)) throw_error("OverflowError", "integer overflow");
-  return V_int(r);
+  if (k > 50000000) throw_error("MemoryError", "factorial() argument too large");
+  return range_prod(2, k);
+}
+static Value m_comb(ARGS) {
+  UNUSED; chk("comb", n, 2, 2); int64_t nn = need_int(a[0], "comb()"), k = need_int(a[1], "comb()");
+  if (nn < 0 || k < 0) throw_error("ValueError", "%s must be a non-negative integer", nn < 0 ? "n" : "k");
+  if (k > nn) return V_int(0);
+  if (k > nn - k) k = nn - k;
+  Value r = V_int(1);
+  for (int64_t i = 1; i <= k; i++) {            /* r = r * (nn-k+i) / i stays an exact integer at every step */
+    Value m = V_int(nn - k + i), t = binop(OP_MUL, r, m); decref(r);
+    Value d = V_int(i); r = binop(OP_FDIV, t, d); decref(t);
+  }
+  return r;
+}
+static Value m_perm(ARGS) {
+  UNUSED; chk("perm", n, 1, 2); int64_t nn = need_int(a[0], "perm()");
+  int64_t k = n == 2 && a[1].t != T_NONE ? need_int(a[1], "perm()") : nn;
+  if (nn < 0 || k < 0) throw_error("ValueError", "%s must be a non-negative integer", nn < 0 ? "n" : "k");
+  if (k > nn) return V_int(0);
+  return range_prod(nn - k + 1, nn);
 }
 static Value m_isqrt(ARGS) {
-  UNUSED; chk("isqrt", n, 1, 1); int64_t k = need_int(a[0], "isqrt()");
-  if (k < 0) throw_error("ValueError", "isqrt() argument must be nonnegative");
-  int64_t r = (int64_t)sqrt((double)k);
-  while (r * r > k) r--; while ((r + 1) * (r + 1) <= k) r++;
-  return V_int(r);
+  UNUSED; chk("isqrt", n, 1, 1); need_intv(a[0], "isqrt()");
+  if (big_sign(a[0]) < 0) throw_error("ValueError", "isqrt() argument must be nonnegative");
+  if (a[0].t != T_BIGINT) {
+    uint64_t k = (uint64_t)a[0].i, r = (uint64_t)sqrt((double)k);
+    while (r * r > k) r--;
+    while ((r + 1) * (r + 1) <= k && r < 3037000499ULL) r++;
+    return V_int((int64_t)r);
+  }
+  Value one = V_int(1), sh = V_int((big_bit_length(a[0]) + 1) / 2);
+  Value x = binop(OP_SHL, one, sh);
+  for (;;) {
+    Value q = binop(OP_FDIV, a[0], x), s2 = binop(OP_ADD, x, q), y = binop(OP_SHR, s2, one);
+    decref(q); decref(s2);
+    if (big_cmp(y, x) >= 0) { decref(y); break; }
+    decref(x); x = y;
+  }
+  return x;
 }
 
 static double now_secs(void) { struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts); return ts.tv_sec + ts.tv_nsec / 1e9; }
@@ -871,18 +969,18 @@ static Value tm_tzoffset(ARGS) {
 }
 
 /* --------------------------------------------------------------- os */
-static Value os_chdir(ARGS) { UNUSED; chk("chdir", n, 1, 1); Str *p = need_str(a[0], "path"); if (chdir(p->s) != 0) { int e = errno; throw_error(e == ENOENT ? "FileNotFoundError" : "OSError", "[Errno %d] %s: '%s'", e, strerror(e), p->s); } return V_none(); }
+static Value os_chdir(ARGS) { UNUSED; chk("chdir", n, 1, 1); Str *p = need_str(a[0], "path"); if (chdir(p->s) != 0) { int e = errno; throw_errno(e, p->s, NULL); } return V_none(); }
 static Value os_listdir(ARGS) {
   UNUSED; chk("listdir", n, 0, 1); const char *p = n ? need_str(a[0], "path")->s : ".";
   DIR *d = opendir(p);
-  if (!d) { int e = errno; throw_error(e == ENOENT ? "FileNotFoundError" : "OSError", "[Errno %d] %s: '%s'", e, strerror(e), p); }
+  if (!d) { int e = errno; throw_errno(e, p, NULL); }
   List *l = list_new(0); struct dirent *de;
   while ((de = readdir(d))) { if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, "..")) continue; list_append_own(l, V_str(de->d_name)); }
   closedir(d); return V_obj(l, T_LIST);
 }
 static Value os_mkdir(ARGS) {
   UNUSED; chk("mkdir", n, 1, 2); Str *p = need_str(a[0], "path");
-  if (mkdir(p->s, 0777) != 0) { int e = errno; throw_error(e == EEXIST ? "FileExistsError" : e == ENOENT ? "FileNotFoundError" : "OSError", "[Errno %d] %s: '%s'", e, strerror(e), p->s); }
+  if (mkdir(p->s, 0777) != 0) { int e = errno; throw_errno(e, p->s, NULL); }
   return V_none();
 }
 static Value os_makedirs(ARGS) {
@@ -890,11 +988,11 @@ static Value os_makedirs(ARGS) {
   if (k) exist_ok = val_truthy(*k); else if (n == 3) exist_ok = val_truthy(a[2]);
   char tmp[PATH_MAX]; snprintf(tmp, sizeof tmp, "%s", p->s);
   for (char *q = tmp + 1; *q; q++) if (*q == '/') { *q = 0; mkdir(tmp, 0777); *q = '/'; }
-  if (mkdir(tmp, 0777) != 0) { int e = errno; if (!(e == EEXIST && exist_ok)) throw_error(e == EEXIST ? "FileExistsError" : "OSError", "[Errno %d] %s: '%s'", e, strerror(e), p->s); }
+  if (mkdir(tmp, 0777) != 0) { int e = errno; if (!(e == EEXIST && exist_ok)) throw_errno(e, p->s, NULL); }
   return V_none();
 }
-static Value os_rmdir(ARGS) { UNUSED; chk("rmdir", n, 1, 1); Str *p = need_str(a[0], "path"); if (rmdir(p->s) != 0) { int e = errno; throw_error(e == ENOENT ? "FileNotFoundError" : "OSError", "[Errno %d] %s: '%s'", e, strerror(e), p->s); } return V_none(); }
-static Value os_rename(ARGS) { UNUSED; chk("rename", n, 2, 2); Str *p = need_str(a[0], "src"), *q = need_str(a[1], "dst"); if (rename(p->s, q->s) != 0) { int e = errno; throw_error(e == ENOENT ? "FileNotFoundError" : "OSError", "[Errno %d] %s: '%s' -> '%s'", e, strerror(e), p->s, q->s); } return V_none(); }
+static Value os_rmdir(ARGS) { UNUSED; chk("rmdir", n, 1, 1); Str *p = need_str(a[0], "path"); if (rmdir(p->s) != 0) { int e = errno; throw_errno(e, p->s, NULL); } return V_none(); }
+static Value os_rename(ARGS) { UNUSED; chk("rename", n, 2, 2); Str *p = need_str(a[0], "src"), *q = need_str(a[1], "dst"); if (rename(p->s, q->s) != 0) { int e = errno; throw_errno(e, p->s, q->s); } return V_none(); }
 static Value os_system(ARGS) {
   UNUSED; chk("system", n, 1, 1); fflush(stdout); fflush(stderr);
   int r = system(need_str(a[0], "command")->s);
@@ -968,8 +1066,8 @@ static Value path_expanduser(ARGS) {
   return inc(a[0]);
 }
 static Value path_isabs(ARGS) { UNUSED; chk("isabs", n, 1, 1); Str *p = need_str(a[0], "path"); return V_bool(p->len && p->s[0] == '/'); }
-static Value path_getsize(ARGS) { UNUSED; chk("getsize", n, 1, 1); struct stat st; Str *p = need_str(a[0], "path"); if (stat(p->s, &st) != 0) { int e = errno; throw_error("FileNotFoundError", "[Errno %d] %s: '%s'", e, strerror(e), p->s); } return V_int((int64_t)st.st_size); }
-static Value path_getmtime(ARGS) { UNUSED; chk("getmtime", n, 1, 1); struct stat st; Str *p = need_str(a[0], "path"); if (stat(p->s, &st) != 0) { int e = errno; throw_error("FileNotFoundError", "[Errno %d] %s: '%s'", e, strerror(e), p->s); } return V_float((double)st.st_mtime); }
+static Value path_getsize(ARGS) { UNUSED; chk("getsize", n, 1, 1); struct stat st; Str *p = need_str(a[0], "path"); if (stat(p->s, &st) != 0) { int e = errno; throw_errno(e, p->s, NULL); } return V_int((int64_t)st.st_size); }
+static Value path_getmtime(ARGS) { UNUSED; chk("getmtime", n, 1, 1); struct stat st; Str *p = need_str(a[0], "path"); if (stat(p->s, &st) != 0) { int e = errno; throw_errno(e, p->s, NULL); } return V_float((double)st.st_mtime); }
 
 /* random extras */
 static Value r_sample(ARGS) {
@@ -1015,11 +1113,25 @@ void set_sys_argv(int argc, char **argv) {
   for (int i = 0; i < argc; i++) list_append_own(l, V_str(argv[i]));
   g_argv = V_obj(l, T_LIST);
 }
+static Value sys_exc_info(ARGS) {
+  UNUSED; chk("exc_info", n, 0, 0);
+  for (Frame *f = g_frame; f; f = f->prev) {
+    if (f->exc.t == T_INST) {
+      List *l = list_new(3); l->h.type = T_TUPLE;
+      list_append(l, V_obj(((Inst *)f->exc.o)->cls, T_CLASS)); list_append(l, f->exc); list_append(l, V_none());
+      return V_obj(l, T_TUPLE);
+    }
+  }
+  List *l = list_new(3); l->h.type = T_TUPLE;
+  list_append(l, V_none()); list_append(l, V_none()); list_append(l, V_none());
+  return V_obj(l, T_TUPLE);
+}
+static Value bi_builtins_dict(ARGS) { UNUSED; oinc(g_builtins); return V_obj(g_builtins, T_DICT); }
 static Value sys_exit(ARGS) {
-  UNUSED; chk("exit", n, 0, 1); fflush(stdout);
-  int code = 0;
-  if (n == 1) { if (a[0].t == T_INT) code = (int)a[0].i; else if (a[0].t != T_NONE) { Str *s = val_str(a[0]); fprintf(stderr, "%s\n", s->s); odec(s); code = 1; } }
-  exit(code);
+  UNUSED; chk("exit", n, 0, 1);
+  Value *c = dict_find_cstr(g_builtins, "SystemExit");
+  Value exc = call_value(*c, a, n, NULL);
+  throw_value(exc);
 }
 int g_max_depth = MAX_DEPTH;
 static Value sys_getrec(ARGS) { UNUSED; return V_int(g_max_depth); }
@@ -1033,7 +1145,7 @@ static Value os_getenv(ARGS) {
 static Value os_getcwd(ARGS) { UNUSED; char b[4096]; if (!getcwd(b, sizeof b)) throw_error("OSError", "getcwd failed"); return V_str(b); }
 static Value os_remove(ARGS) {
   UNUSED; chk("remove", n, 1, 1); Str *p = need_str(a[0], "remove()");
-  if (remove(p->s) != 0) { int e = errno; throw_error(e == ENOENT ? "FileNotFoundError" : "OSError", "[Errno %d] %s: '%s'", e, strerror(e), p->s); }
+  if (remove(p->s) != 0) { int e = errno; throw_errno(e, p->s, NULL); }
   return V_none();
 }
 
@@ -1047,6 +1159,7 @@ Value builtin_module(const char *name) {
     mod_fn(m, "trunc", m_trunc); mod_fn(m, "hypot", m_hypot); mod_fn(m, "fmod", m_fmod);
     mod_fn(m, "isnan", m_isnan); mod_fn(m, "isinf", m_isinf); mod_fn(m, "radians", m_radians); mod_fn(m, "degrees", m_degrees);
     mod_fn(m, "gcd", m_gcd); mod_fn(m, "factorial", m_factorial); mod_fn(m, "isqrt", m_isqrt);
+    mod_fn(m, "lcm", m_lcm); mod_fn(m, "comb", m_comb); mod_fn(m, "perm", m_perm);
     mod_fn(m, "sinh", m_sinh); mod_fn(m, "cosh", m_cosh); mod_fn(m, "tanh", m_tanh);
     mod_val(m, "pi", V_float(M_PI)); mod_val(m, "e", V_float(M_E));
     mod_val(m, "inf", V_float(INFINITY)); mod_val(m, "nan", V_float(NAN)); mod_val(m, "tau", V_float(2 * M_PI));
@@ -1070,7 +1183,7 @@ Value builtin_module(const char *name) {
   }
   if (!strcmp(name, "sys")) {
     Value m = make_mod("sys");
-    mod_fn(m, "exit", sys_exit);
+    mod_fn(m, "exit", sys_exit); mod_fn(m, "exc_info", sys_exc_info);
     if (g_argv.t == T_LIST) mod_val(m, "argv", inc(g_argv)); else mod_val(m, "argv", V_list_new());
     mod_val(m, "stdout", make_file(stdout)); mod_val(m, "stderr", make_file(stderr)); mod_val(m, "stdin", make_file(stdin));
     mod_val(m, "version", V_str("cpy " CPY_VERSION)); mod_val(m, "maxsize", V_int(INT64_MAX));
@@ -1108,7 +1221,7 @@ Value builtin_module(const char *name) {
 
 void methods_init(void) {
   str_methods = dict_new(); list_methods = dict_new(); tuple_methods = dict_new();
-  dict_methods = dict_new(); file_methods = dict_new();
+  dict_methods = dict_new(); file_methods = dict_new(); int_methods = dict_new(); float_methods = dict_new();
   rng_state ^= (uint64_t)now_secs() * 0x9E3779B97F4A7C15ULL; if (!rng_state) rng_state = 1;
   Dict *s = str_methods;
   regm(s, "upper", s_upper); regm(s, "lower", s_lower); regm(s, "swapcase", s_swapcase);
@@ -1138,14 +1251,44 @@ void methods_init(void) {
   regm(st, "intersection", st_intersection); regm(st, "difference", st_difference); regm(st, "symmetric_difference", st_symdiff);
   regm(st, "issubset", st_issubset); regm(st, "issuperset", st_issuperset); regm(st, "isdisjoint", st_isdisjoint);
   regm(st, "intersection_update", st_intersection_update); regm(st, "difference_update", st_difference_update);
+  bytes_methods_d = dict_new();
+  methods_late_init();
   Dict *f = file_methods;
   regm(f, "read", f_read); regm(f, "readline", f_readline); regm(f, "readlines", f_readlines);
   regm(f, "write", f_write); regm(f, "close", f_close); regm(f, "flush", f_flush);
 }
 
+/* _regmethod("str", "name", fn): let cpy code (lib/_prelude.cpi) add methods to builtin types */
+static Value bi_regmethod(ARGS) {
+  UNUSED; chk("_regmethod", n, 3, 3);
+  const char *tn = need_str(a[0], "type")->s; Str *nm = need_str(a[1], "name");
+  Dict *t = !strcmp(tn, "str") ? str_methods : !strcmp(tn, "list") ? list_methods : !strcmp(tn, "tuple") ? tuple_methods :
+            !strcmp(tn, "dict") ? dict_methods : !strcmp(tn, "set") ? set_methods : !strcmp(tn, "int") ? int_methods :
+            !strcmp(tn, "float") ? float_methods : !strcmp(tn, "file") ? file_methods : !strcmp(tn, "bytes") ? bytes_methods_d : NULL;
+  if (!t) throw_error("ValueError", "_regmethod: unknown type %s", tn);
+  dict_set_str(t, nm, a[2]);
+  return V_none();
+}
+Dict *builtin_methods_dict(Value v) {
+  switch (v.t) {
+  case T_STR: return str_methods; case T_LIST: return list_methods; case T_TUPLE: return tuple_methods;
+  case T_DICT: return dict_methods; case T_SET: return set_methods; case T_FILE: return file_methods;
+  case T_INT: case T_BOOL: case T_BIGINT: return int_methods; case T_FLOAT: return float_methods;
+  default: return NULL;
+  }
+}
+void methods_late_init(void) { reg_builtin("_regmethod", bi_regmethod); reg_builtin("_builtins_dict", bi_builtins_dict); }
+
 /* attribute access on builtin type objects: str.lower, dict.fromkeys, ... */
 Value builtin_type_attr(const char *tname, Str *name) {
   Dict *t = NULL;
+  if (!strcmp(tname, "type")) {
+    Value m = import_module(INTERN("_builtin_bases"));
+    Value *c = dict_find_cstr(((Module *)m.o)->attrs, "_TypeBase");
+    Value r = V_undef();
+    if (c && c->t == T_CLASS) { Value *f = dict_find_str(((Class *)c->o)->attrs, name); if (f) r = inc(*f); }
+    decref(m); return r;
+  }
   if (!strcmp(tname, "str")) t = str_methods;
   else if (!strcmp(tname, "list")) t = list_methods;
   else if (!strcmp(tname, "tuple")) t = tuple_methods;
@@ -1154,6 +1297,8 @@ Value builtin_type_attr(const char *tname, Str *name) {
     t = dict_methods;
   }
   else if (!strcmp(tname, "set") || !strcmp(tname, "frozenset")) t = set_methods;
+  else if (!strcmp(tname, "int") || !strcmp(tname, "bool")) t = int_methods;
+  else if (!strcmp(tname, "float")) t = float_methods;
   if (!t) return V_undef();
   Value *f = dict_find_str(t, name);
   return f ? inc(*f) : V_undef();

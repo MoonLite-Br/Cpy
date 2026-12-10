@@ -1,7 +1,7 @@
 # cpy language reference
 
 cpy runs the Python language (a large, carefully-chosen subset — most everyday `.py` scripts run
-unmodified). Source files use `.cpy` (or plain `.py`) and must be UTF-8.
+unmodified). Source files use `.cpi` (or plain `.py`) and must be UTF-8.
 
 ## Lexical structure
 
@@ -15,7 +15,7 @@ unmodified). Source files use `.cpy` (or plain `.py`) and must be UTF-8.
 
 | type | notes |
 |---|---|
-| `int` | signed 64-bit; overflow raises `OverflowError` (see "Not supported") |
+| `int` | arbitrary precision (immediate int64 fast path, promoted to a big int on overflow) |
 | `float` | IEEE double; printed with the shortest repr that round-trips |
 | `bool` | `True`/`False`; behaves as 0/1 (`True + 1 == 2`) |
 | `str` | immutable UTF-8; indexed and sliced by character |
@@ -91,7 +91,7 @@ asyncio.run(main())
 `await` runs (or resumes) it. `asyncio` (`run sleep gather create_task
 wait_for Task.cancel`) is a genuine **single-threaded, cooperative event
 loop** -- concurrent `await asyncio.sleep(...)` calls really do overlap (see
-`tests/t14_async.cpy`), the same way CPython's own asyncio works: by taking
+`tests/t14_async.cpi`), the same way CPython's own asyncio works: by taking
 turns at `await` points, not by using OS threads or true parallelism.
 `await` on a plain value that isn't a coroutine/Task (anything without
 special meaning to the driving event loop) is passed up to whatever is
@@ -161,13 +161,13 @@ Hierarchy: `BaseException → Exception → ArithmeticError (ZeroDivisionError, 
 
 ```python
 import math
-import pkg.sub               # dotted imports and packages (pkg/__init__.cpy, pkg/sub.cpy) work
+import pkg.sub               # dotted imports and packages (pkg/__init__.cpi, pkg/sub.cpi) work
 from pkg import sub as s
 from . import sibling         # relative imports, using __package__
 from collections import Counter, deque
 ```
 
-A `.cpy` or `.py` file is searched along `sys.path` (script directory, then the current directory, then `$CPY_PATH`); a directory with `__init__.cpy`/`__init__.py` is a package. `__name__`, `__file__`, `__package__` are set as in Python.
+A `.cpi` or `.py` file is searched along `sys.path` (script directory, then the current directory, then `$CPY_PATH`); a directory with `__init__.cpi`/`__init__.py` is a package. `__name__`, `__file__`, `__package__` are set as in Python.
 
 ## Networking
 
@@ -217,6 +217,6 @@ Multiple context managers and any object with `__enter__`/`__exit__` are support
 
 ## Not supported
 
-Bytes/bytearray, complex numbers, arbitrary-precision integers (int is 64-bit; overflow raises `OverflowError`), `match`/`async`/`await`, `__slots__`, `__del__`, metaclasses beyond the 3-argument `type(...)` form, `str.encode`, multi-line `with (a, b):` parenthesised form, exception groups / `except*`.
+Complex numbers, `__slots__` enforcement, `__del__`, metaclasses beyond the 3-argument `type(...)` form, multi-line `with (a, b):` parenthesised form, exception groups / `except*`.
 
 Case conversion (`upper`, `lower`, `title`, …) and `isalpha` know Latin (including Vietnamese), Greek and Cyrillic letters; other scripts are left unchanged.

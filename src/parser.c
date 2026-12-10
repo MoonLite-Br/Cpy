@@ -125,7 +125,13 @@ static Node *parse_fstring(Token *t) {
     }
     fm->a = parse_expr_string(s + i + 1, (dbg ? e2 - 1 : eend) - (i + 1), t->line);
     fm->op = conv;
-    if (colon >= 0) fm->s = intern(s + colon + 1, j - colon - 1);
+    if (colon >= 0) {
+      fm->s = intern(s + colon + 1, j - colon - 1);
+      if (memchr(s + colon + 1, '{', j - colon - 1)) {
+        Token st = *t; st.text = xmalloc(j - colon); memcpy(st.text, s + colon + 1, j - colon - 1); st.text[j - colon - 1] = 0; st.len = j - colon - 1; st.raw = 1;
+        fm->b = parse_fstring(&st);
+      }
+    }
     nv_push(&parts, fm);
     i = j;
   }
@@ -378,6 +384,11 @@ static Node *parse_subscript(Node *obj) {
     if (!is_op(":") && !is_op("]")) hi = parse_test();
     if (accept_op(":")) { if (!is_op("]")) st = parse_test(); }
   }
+  if (!is_slice && lo && is_op(",")) {
+    NodeVec tv = {0}; nv_push(&tv, lo);
+    while (accept_op(",")) { if (is_op("]")) break; nv_push(&tv, parse_test()); }
+    Node *tn = new_node(N_TUPLE, line); tn->v = tv.v; tn->nv = tv.n; lo = tn;
+  }
   expect_op("]");
   Node *n = new_node(N_INDEX, line); n->a = obj;
   if (is_slice) { Node *s = new_node(N_SLICE, line); s->a = lo; s->b = hi; s->c = st; n->b = s; }
@@ -426,12 +437,17 @@ static Node *parse_comp_clauses(Node *lc) {
 static Node *parse_atom(void) {
   Token *t = tok(); int line = t->line;
   switch (t->k) {
-  case TK_INT: { P++; Node *n = new_node(N_CONST, line); n->val = V_int(t->i); return n; }
+  case TK_INT: {
+    P++; Node *n = new_node(N_CONST, line);
+    if (t->text) { Value bv = big_from_str(t->text, t->len, t->raw ? t->raw : 10); n->val = bv.t == T_UNDEF ? V_int(0) : bv; }
+    else n->val = V_int(t->i);
+    return n;
+  }
   case TK_FLOAT: { P++; Node *n = new_node(N_CONST, line); n->val = V_float(t->d); return n; }
   case TK_STR: case TK_FSTR: {
     NodeVec parts = {0};
     Buf lit; buf_init(&lit);
-    int saw_fmt = 0;
+    int saw_fmt = 0, is_bytes = tok()->k == TK_STR && tok()->i == 1;
     while (tok()->k == TK_STR || tok()->k == TK_FSTR) {
       if (tok()->k == TK_STR) {
         buf_add(&lit, tok()->text, tok()->len);
@@ -454,6 +470,11 @@ static Node *parse_atom(void) {
     free(lit.p);
     if (!saw_fmt) {
       Node *only = parts.v[0]; free(parts.v);
+      if (is_bytes) {
+        Node *c = new_node(N_CALL, line); c->a = mk_name(intern("_bytes_lit", 10), line);
+        c->v = xmalloc(sizeof(Node *)); c->v[0] = only; c->nv = 1; c->v2 = NULL; c->nv2 = 0; c->names = NULL;
+        return c;
+      }
       return only;
     }
     Node *n = new_node(N_FSTR, line); n->v = parts.v; n->nv = parts.n; return n;
@@ -589,8 +610,8 @@ static Node *parse_expr_stmt(void) {
     Node *n = new_node(N_AUG, line); n->op = ao; n->a = first; n->b = parse_testlist(); return n;
   }
   if (is_op(":") && (first->k == N_NAME || first->k == N_ATTR)) { /* variable annotation: x: int = 5 */
-    P++; parse_test();
-    Node *an = new_node(N_ANNASSIGN, line); an->a = first;
+    P++; Node *ann = parse_test();
+    Node *an = new_node(N_ANNASSIGN, line); an->a = first; an->c = ann;
     if (accept_op("=")) an->b = is_kw("yield") ? parse_yield() : parse_testlist();
     return an;
   }
@@ -620,7 +641,7 @@ static void parse_simple_line(NodeVec *out) {
       n = new_node(N_RAISE, line);
       if (T[P].k != TK_NEWLINE && T[P].k != TK_EOF && !is_op(";")) {
         n->a = parse_test();
-        if (accept_kw("from")) parse_test();
+        if (accept_kw("from")) n->b = parse_test();
       }
     } else if (accept_kw("import")) {
       for (;;) {
@@ -726,6 +747,217 @@ static void parse_def(NodeVec *out, int line, int is_async) {
   Node *n = new_node(N_DEF, line); n->fd = fd; n->a = mk_name(fd->name, line); nv_push(out, n);
 }
 
+/* ------------------------------------------------------------ match */
+static int match_tmp;
+static Node *m_name(const char *s, int line) { return mk_name(intern(s, (int)strlen(s)), line); }
+static Node *m_int(int64_t v, int line) { Node *n = new_node(N_CONST, line); n->val = V_int(v); return n; }
+static Node *m_str(const char *s, int line) { return const_str(s, (int)strlen(s), line); }
+static Node *m_true(int line) { Node *n = new_node(N_CONST, line); n->val = V_bool(1); return n; }
+static Node *m_call(const char *fn, int line, int na, Node **args) {
+  Node *c = new_node(N_CALL, line); c->a = m_name(fn, line);
+  c->v = xmalloc((na ? na : 1) * sizeof(Node *)); for (int i = 0; i < na; i++) c->v[i] = args[i];
+  c->nv = na; c->v2 = NULL; c->nv2 = 0; c->names = NULL; return c;
+}
+static Node *m_and(Node *a, Node *b, int line) { Node *n = new_node(N_AND, line); n->a = a; n->b = b; return n; }
+static Node *m_or(Node *a, Node *b, int line) { Node *n = new_node(N_OR, line); n->a = a; n->b = b; return n; }
+static Node *m_cmp(int op, Node *l, Node *r, int line) {
+  Node *n = new_node(N_CMP, line); n->a = l; n->v = xmalloc(sizeof(Node *)); n->v[0] = r; n->nv = 1;
+  n->ops = xmalloc(sizeof(int)); n->ops[0] = op; return n;
+}
+static Node *m_index(Node *o, Node *i, int line) { Node *n = new_node(N_INDEX, line); n->a = o; n->b = i; return n; }
+static Node *m_bind(const char *name, Node *val, int line) {  /* [(name := val)]  -- always truthy */
+  Node *w = new_node(N_WALRUS, line); w->a = m_name(name, line); w->b = val;
+  Node *l = new_node(N_LIST, line); l->v = xmalloc(sizeof(Node *)); l->v[0] = w; l->nv = 1; l->op = 0; return l;
+}
+static Node *m_pattern(const char *subj, int line);
+
+
+/* bind a sub-element to a fresh temp, then match `pattern` against that temp */
+static Node *m_sub_pattern(Node *elem, int line) {
+  char tn[32]; snprintf(tn, sizeof tn, "_m_t%d", match_tmp++);
+  Node *b = m_bind(tn, elem, line);
+  return m_and(b, m_pattern(tn, line), line);
+}
+
+static Node *m_closed(const char *subj, int line) {
+  Token *t = tok();
+  if (t->k == TK_INT || t->k == TK_FLOAT || t->k == TK_STR || t->k == TK_FSTR || (t->k == TK_OP && !strcmp(t->text, "-"))) {
+    Node *lit;
+    if (is_op("-")) { P++; Node *u = new_node(N_UNARY, line); u->op = OP_NEG; u->a = parse_atom(); lit = u; }
+    else lit = parse_atom();
+    if (is_op("+") || (is_op("-") && 0)) { int op = OP_ADD; P++; Node *r = parse_atom(); Node *bn = new_node(N_BINOP, line); bn->op = op; bn->a = lit; bn->b = r; lit = bn; }
+    return m_cmp(C_EQ, m_name(subj, line), lit, line);
+  }
+  if (t->k == TK_NAME) {
+    if (!strcmp(t->text, "None") || !strcmp(t->text, "True") || !strcmp(t->text, "False")) {
+      Node *c = new_node(N_CONST, line);
+      c->val = !strcmp(t->text, "None") ? V_none() : V_bool(!strcmp(t->text, "True")); P++;
+      return m_cmp(C_IS, m_name(subj, line), c, line);
+    }
+    int dotted = T[P + 1].k == TK_OP && !strcmp(T[P + 1].text, ".");
+    int call = T[P + 1].k == TK_OP && !strcmp(T[P + 1].text, "(");
+    if (!dotted && !call) {
+      const char *nm = t->text; P++;
+      if (!strcmp(nm, "_")) return m_true(line);
+      return m_bind(nm, m_name(subj, line), line);
+    }
+    Node *e = mk_name(intern(t->text, t->len), line); P++;
+    while (accept_op(".")) { Node *at = new_node(N_ATTR, line); at->a = e; at->s = expect_name(); e = at; }
+    if (!is_op("(")) return m_cmp(C_EQ, m_name(subj, line), e, line);
+    /* class pattern */
+    P++;
+    Node *cond;
+    { Node *args[2] = {m_name(subj, line), e}; cond = m_call("isinstance", line, 2, args); }
+    int pos = 0;
+    while (!is_op(")")) {
+      if (tok()->k == TK_NAME && T[P + 1].k == TK_OP && !strcmp(T[P + 1].text, "=")) {
+        const char *an = tok()->text; P += 2;
+        Node *a1[2] = {m_name(subj, line), m_str(an, line)};
+        Node *has = m_call("_m_has", line, 2, a1);
+        Node *a2[2] = {m_name(subj, line), m_str(an, line)};
+        cond = m_and(cond, m_and(has, m_sub_pattern(m_call("_m_get", line, 2, a2), line), line), line);
+      } else {
+        Node *a3[3]; a3[0] = m_name(subj, line); a3[1] = e; a3[2] = m_int(pos++, line);
+        Node *has = m_call("_m_has_pos", line, 3, a3);
+        Node *a4[3]; a4[0] = m_name(subj, line); a4[1] = e; a4[2] = m_int(pos - 1, line);
+        cond = m_and(cond, m_and(has, m_sub_pattern(m_call("_m_attr", line, 3, a4), line), line), line);
+      }
+      if (!accept_op(",")) break;
+    }
+    expect_op(")");
+    return cond;
+  }
+  if (is_op("(") || is_op("[")) {
+    int br = is_op("[") ? 1 : 0; P++;
+    const char *close = br ? "]" : ")";
+    /* collect element pattern positions by parsing each sub-pattern against a placeholder, then re-binding */
+    NodeVec pats = {0}; int star_at = -1; int n = 0; int trailing_comma = 0;
+    /* each element parsed with subject placeholder names _m_e<i> that we bind later */
+    char names[64][24]; if (0) (void)names;
+    int starts[64]; int idxs = 0; (void)starts; (void)idxs;
+    Node *conds[64]; int stars[64]; Str *starn[64];
+    while (!is_op(close)) {
+      if (n >= 64) perr("too many patterns in sequence");
+      if (accept_op("*")) { stars[n] = 1; starn[n] = expect_name(); conds[n] = NULL; star_at = n; }
+      else { stars[n] = 0; char tn[32]; snprintf(tn, sizeof tn, "_m_t%d", match_tmp++); conds[n] = m_pattern(tn, line); static char keep[64][32]; (void)keep; starn[n] = intern(tn, (int)strlen(tn)); }
+      n++; trailing_comma = 0;
+      if (!accept_op(",")) break; trailing_comma = 1;
+    }
+    expect_op(close);
+    (void)pats;
+    if (!br && n == 1 && !trailing_comma && !stars[0]) {  /* parenthesised group, not a tuple */
+      /* re-wire: the single sub-pattern already targets its own temp; bind that temp to subj */
+      Node *b = m_bind(starn[0]->s, m_name(subj, line), line);
+      return m_and(b, conds[0], line);
+    }
+    int minlen = n - (star_at >= 0 ? 1 : 0);
+    Node *a2[3]; a2[0] = m_name(subj, line); a2[1] = m_int(minlen, line); a2[2] = m_int(star_at >= 0, line);
+    Node *cond = m_call("_m_seq", line, 3, a2);
+    for (int i = 0; i < n; i++) {
+      Node *elem;
+      if (stars[i]) {
+        Node *sl = new_node(N_SLICE, line);
+        sl->a = m_int(i, line);
+        int after = n - i - 1;
+        Node *la[1] = {m_name(subj, line)}; Node *len = m_call("len", line, 1, la);
+        Node *bn = new_node(N_BINOP, line); bn->op = OP_SUB; bn->a = len; bn->b = m_int(after, line);
+        sl->b = bn;
+        Node *ix = new_node(N_INDEX, line); ix->a = m_name(subj, line); ix->b = sl;
+        Node *la2[1] = {ix}; elem = m_call("list", line, 1, la2);
+        if (strcmp(starn[i]->s, "_")) cond = m_and(cond, m_bind(starn[i]->s, elem, line), line);
+        continue;
+      }
+      Node *idx = star_at >= 0 && i > star_at ? m_int(i - n, line) : m_int(i, line);
+      elem = m_index(m_name(subj, line), idx, line);
+      cond = m_and(cond, m_and(m_bind(starn[i]->s, elem, line), conds[i], line), line);
+    }
+    return cond;
+  }
+  if (is_op("{")) {
+    P++;
+    Node *a1[1] = {m_name(subj, line)};
+    Node *cond = m_call("_m_map", line, 1, a1);
+    NodeVec keys = {0};
+    while (!is_op("}")) {
+      if (accept_op("**")) {
+        const char *rn = expect_name()->s;
+        Node *kt = new_node(N_TUPLE, line); kt->v = keys.v; kt->nv = keys.n;
+        Node *ra[2] = {m_name(subj, line), kt};
+        if (strcmp(rn, "_")) cond = m_and(cond, m_bind(rn, m_call("_m_rest", line, 2, ra), line), line);
+      } else {
+        Node *key;
+        if (tok()->k == TK_NAME && T[P + 1].k == TK_OP && !strcmp(T[P + 1].text, ".")) {
+          Node *e = mk_name(intern(tok()->text, tok()->len), line); P++;
+          while (accept_op(".")) { Node *at = new_node(N_ATTR, line); at->a = e; at->s = expect_name(); e = at; }
+          key = e;
+        } else if (is_op("-")) { P++; Node *u = new_node(N_UNARY, line); u->op = OP_NEG; u->a = parse_atom(); key = u; }
+        else key = parse_atom();
+        expect_op(":");
+        nv_push(&keys, key);
+        Node *in = m_cmp(C_IN, key, m_name(subj, line), line);
+        cond = m_and(cond, in, line);
+        cond = m_and(cond, m_sub_pattern(m_index(m_name(subj, line), key, line), line), line);
+      }
+      if (!accept_op(",")) break;
+    }
+    expect_op("}");
+    return cond;
+  }
+  perr("invalid pattern in 'case'");
+  return NULL;
+}
+
+static Node *m_pattern(const char *subj, int line) {
+  Node *c = m_closed(subj, line);
+  while (is_op("|")) { P++; c = m_or(c, m_closed(subj, line), line); }
+  if (accept_kw("as")) { const char *nm = expect_name()->s; c = m_and(c, m_bind(nm, m_name(subj, line), line), line); }
+  return c;
+}
+
+static void parse_match(NodeVec *out, int line) {
+  P++; /* 'match' */
+  Node *subject = parse_testlist();
+  expect_op(":");
+  if (T[P].k != TK_NEWLINE) perr("expected newline after 'match ...:'");
+  P++;
+  if (T[P].k != TK_INDENT) perr("expected an indented block after 'match' statement");
+  P++;
+  char sn[32]; snprintf(sn, sizeof sn, "_m_s%d", match_tmp++);
+  Node *asg = new_node(N_ASSIGN, line); asg->v = xmalloc(sizeof(Node *)); asg->v[0] = m_name(sn, line); asg->nv = 1; asg->a = subject;
+  Node *conds[256]; NodeVec *bodies = xmalloc(256 * sizeof(NodeVec)); int nc = 0;
+  while (is_kw("case") || (tok()->k == TK_NAME && !strcmp(tok()->text, "case"))) {
+    if (nc >= 256) perr("too many case blocks");
+    int cl = tok()->line; P++;
+    Node *cond = m_pattern(sn, cl);
+    /* open patterns at top level: case a, b:  -> sequence */
+    if (is_op(",")) perr("unparenthesised sequence patterns are not supported; use [a, b]");
+    if (accept_kw("if")) cond = m_and(cond, parse_test(), cl);
+    NodeVec body = {0}; parse_block(&body);
+    conds[nc] = cond; bodies[nc] = body; nc++;
+  }
+  if (T[P].k == TK_DEDENT) P++;
+  Node *chain = NULL;
+  for (int i = nc - 1; i >= 0; i--) {
+    Node *n = new_node(N_IF, line); n->a = conds[i]; n->v = bodies[i].v; n->nv = bodies[i].n;
+    if (chain) { n->v2 = xmalloc(sizeof(Node *)); n->v2[0] = chain; n->nv2 = 1; }
+    chain = n;
+  }
+  Node *w = new_node(N_IF, line); w->a = m_true(line);
+  w->v = xmalloc(2 * sizeof(Node *)); w->v[0] = asg; w->nv = 1;
+  if (chain) { w->v[1] = chain; w->nv = 2; }
+  nv_push(out, w);
+}
+
+static int looks_like_match(void) {
+  int e = P + 1;
+  while (T[e].k != TK_NEWLINE && T[e].k != TK_EOF) e++;
+  if (T[e].k != TK_NEWLINE) return 0;
+  if (!(T[e - 1].k == TK_OP && !strcmp(T[e - 1].text, ":"))) return 0;
+  if (e == P + 1) return 0;
+  if (T[P + 1].k == TK_OP && (!strcmp(T[P + 1].text, "=") || !strcmp(T[P + 1].text, ".") || !strcmp(T[P + 1].text, ","))) return 0;
+  return T[e + 1].k == TK_INDENT && T[e + 2].k == TK_NAME && !strcmp(T[e + 2].text, "case");
+}
+
 static void parse_stmt(NodeVec *out) {
   Token *t = tok(); int line = t->line;
   if (t->k == TK_INDENT) perr("unexpected indent");
@@ -745,6 +977,7 @@ static void parse_stmt(NodeVec *out) {
   if (t->k == TK_NAME) {
     const char *s = t->text;
     if (!strcmp(s, "if")) { nv_push(out, parse_if()); return; }
+    if (!strcmp(s, "match") && looks_like_match()) { parse_match(out, line); return; }
     if (!strcmp(s, "while")) {
       P++; Node *n = new_node(N_WHILE, line); n->a = parse_test();
       NodeVec b = {0}; parse_block(&b); n->v = b.v; n->nv = b.n;
@@ -770,7 +1003,7 @@ static void parse_stmt(NodeVec *out) {
       if (accept_op("(")) {
         NodeVec bs = {0};
         while (!is_op(")")) {
-          if (tok()->k == TK_NAME && T[P + 1].k == TK_OP && !strcmp(T[P + 1].text, "=")) { P += 2; parse_test(); /* metaclass=... etc: ignored */ }
+          if (tok()->k == TK_NAME && T[P + 1].k == TK_OP && !strcmp(T[P + 1].text, "=")) { int ism = !strcmp(tok()->text, "metaclass"); P += 2; Node *kv = parse_test(); if (ism) n->c = kv; }
           else nv_push(&bs, parse_test());
           if (!accept_op(",")) break;
         }

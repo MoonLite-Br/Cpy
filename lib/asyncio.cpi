@@ -1,4 +1,4 @@
-# lib/asyncio.cpy - a real, single-threaded, cooperative event loop, in the
+# lib/asyncio.cpi - a real, single-threaded, cooperative event loop, in the
 # spirit of Python's own asyncio (concurrency via taking turns at `await`
 # points, not OS threads or real parallelism -- exactly how CPython's
 # asyncio itself works internally).

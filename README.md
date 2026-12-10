@@ -9,7 +9,7 @@
 
 <p align="center">
   <a href="https://github.com/MoonLite-Br/Cpy/actions"><img src="https://img.shields.io/github/actions/workflow/status/MoonLite-Br/Cpy/build.yml?style=flat-square&label=CI" alt="CI"/></a>
-  <img src="https://img.shields.io/badge/version-1.11.0-4B8BBE?style=flat-square" alt="version"/>
+  <img src="https://img.shields.io/badge/version-1.13.0-4B8BBE?style=flat-square" alt="version"/>
   <img src="https://img.shields.io/badge/license-MIT-7BC4A0?style=flat-square" alt="license"/>
   <img src="https://img.shields.io/badge/language-C-555555?style=flat-square" alt="language"/>
   <img src="https://img.shields.io/badge/platform-Linux%20%7C%20Termux%20%7C%20macOS-5B9FD4?style=flat-square" alt="platform"/>
@@ -48,7 +48,7 @@ cd Cpy
 
 ```bash
 cpy                     # interactive REPL
-cpy script.cpy          # run a file (.cpy or .py)
+cpy script.cpi          # run a file (.cpi or .py)
 cpy -c 'print(1 + 2)'
 cpy --version
 ```
@@ -104,11 +104,11 @@ More samples in [`examples/`](examples/): algorithms, classes, word count, fib.
 - `async` / `await` with a cooperative `asyncio`-style event loop  
 
 **Types**
-- `int` (64-bit) · `float` · `str` (UTF-8) · `bool`  
+- `int` (arbitrary precision) · `float` · `str` (UTF-8) · `bool`  
 - `list` · `tuple` · `dict` · `set` · `frozenset` · `range`  
 
 **Batteries (in-binary)**  
-`math` · `random` · `time` · `sys` · `os` / `os.path` · `collections` · `itertools` · `functools` · `operator` · `heapq` · `bisect` · `string` · `json` · `socket` · `urllib` · `ssl` (when OpenSSL is present) · `asyncio`
+`math` · `random` · `time` · `sys` · `os` / `os.path` · `collections` · `itertools` · `functools` · `operator` · `heapq` · `bisect` · `string` · `json` · `socket` · `urllib` · `ssl` (when OpenSSL is present) · `asyncio` · and the modules added in 1.13.0 (see below)
 
 **Extras**
 - REPL with multi-line blocks and persistent state  
@@ -116,6 +116,22 @@ More samples in [`examples/`](examples/): algorithms, classes, word count, fib.
 - `read("file")` / `write("file", text)` conveniences  
 - Optional AOT path under [`selfhost/`](selfhost/) (compile numeric cpy → native via generated C)  
 - Benchmarks in [`bench/`](bench/)
+
+## What's new in 1.13.0
+
+- **Source files now use the `.cpi` extension** (previously `.cpy`). The interpreter, `lib/`, `selfhost/`, tests, examples, docs and tooling all use `.cpi`; the language and the `cpy` command keep their names. `.py` files still run too. Migrate with: `for f in *.cpy; do mv "$f" "${f%.cpy}.cpi"; done`
+- **`match` / `case`** statements and **`bytes` literals** (`b"..."`), plus octal/hex string escapes, nested format specs in f-strings, tuple subscripts and variable annotations.
+- **Many more stdlib modules**, all in-binary: `abc` · `argparse` · `builtins` · `calendar` · `csv` · `dataclasses` · `datetime` · `difflib` · `enum` · `errno` · `fnmatch` · `fractions` · `gc` · `glob` · `logging` · `numbers` · `platform` · `pprint` · `queue` · `shlex` · `statistics` · `textwrap` · `threading` · `traceback` · `types` · `typing` · `unittest` · `urllib.parse` · `uuid` · `warnings` · `weakref`.
+- CPython-style `TypeError` text for `str + int`.
+- Multi-architecture `.deb` packaging (`amd64`, `arm64`, `armhf`, `i386`) via `scripts/build-deb.sh` and the `package` workflow.
+
+## What's new in 1.12.0
+
+- **Arbitrary-precision `int`** (no more `OverflowError` at 2**63), CPython-identical results.
+- **`MemoryError`** is catchable; length/size overflows fixed; number literals of any length.
+- Exact CPython `float` repr and 3.12-accurate `sum()`; negative `%x`/`format` fixed.
+- Faster: `sorted`/`sort` (3-5x), tuple unpack/swap (3-6x), `enumerate`/`zip` (2-3x), string case/`sum`/set ops.
+- New `math.lcm/comb/perm`. Full list: [`CHANGELOG.md`](CHANGELOG.md).
 
 ## What's new in 1.11.0
 
@@ -137,23 +153,28 @@ make test               # full test suite
 ### Debian / Ubuntu / Termux package (`.deb`)
 
 ```bash
-# build package
-./scripts/build-deb.sh 1.11.0
+# build package for this machine
+./scripts/build-deb.sh 1.13.0
+
+# cross-build for another architecture (needs the matching cross compiler)
+DEB_ARCH=arm64  CC=aarch64-linux-gnu-gcc    ./scripts/build-deb.sh 1.13.0
+DEB_ARCH=armhf  CC=arm-linux-gnueabihf-gcc  ./scripts/build-deb.sh 1.13.0
+DEB_ARCH=i386   CC=i686-linux-gnu-gcc       ./scripts/build-deb.sh 1.13.0
 
 # install
-sudo dpkg -i build/cpy_1.11.0-1_*.deb    # Debian/Ubuntu
+sudo dpkg -i build/cpy_1.13.0-1_*.deb    # Debian/Ubuntu
 # Termux:
-dpkg -i build/cpy_1.11.0-1_*.deb
+dpkg -i build/cpy_1.13.0-1_*.deb
 ```
 
-Tagged releases (`git tag v1.11.0 && git push --tags`) publish `.deb` and binaries via GitHub Actions. See [`packaging/README.md`](packaging/README.md) for APT repo / official `pkg install` paths.
+Tagged releases (`git tag v1.13.0 && git push --tags`) publish `.deb` and binaries via GitHub Actions. See [`packaging/README.md`](packaging/README.md) for APT repo / official `pkg install` paths.
 
 HTTPS: if OpenSSL headers/libs are installed, `make` enables them automatically. Without them, cpy still builds; `http://` works, `https://` reports a clear error.
 
 ## CLI
 
 ```
-cpy [options] [script.cpy [args...]]
+cpy [options] [script.cpi [args...]]
 cpy -c "code"
 
   -c CODE       run CODE and exit
@@ -169,10 +190,10 @@ Module search path: CPY_PATH=dir1:dir2
 
 | Area | cpy behavior |
 |------|----------------|
-| `int` | 64-bit; overflow → `OverflowError` (no bigint) |
-| Bytes | no `bytes` / `bytearray` |
+| `int` | arbitrary precision: int64 fast path, transparently promoted to a big int on overflow (`range()`, indexing and `chr()` still need machine-sized ints → `OverflowError`/`IndexError`). The AOT unboxed tier stays int64-only and raises `OverflowError` |
+| Bytes | `bytes` / `bytearray` and `str.encode` supported |
 | Numbers | no `complex` |
-| Syntax | no `match` / `case` |
+| Syntax | `match` / `case` supported |
 | Objects | no `__slots__`; metaclasses limited to 3-arg `type(...)` |
 | Concurrency | cooperative `async` only (no OS threads for user code) |
 
@@ -182,7 +203,7 @@ Syntax that *is* shared is exercised against CPython 3.12 in the test suite (`te
 
 ```
 src/              interpreter (C)
-lib/              stdlib modules (.cpy), baked into the binary
+lib/              stdlib modules (.cpi), baked into the binary
 docs/             language, builtins, internals, VM
 examples/         sample programs
 tests/            conformance + VM + net + async suites

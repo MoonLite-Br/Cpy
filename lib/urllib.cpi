@@ -1,4 +1,4 @@
-# lib/urllib.cpy - a minimal, dependency-free HTTP/1.1 client, in the spirit
+# lib/urllib.cpi - a minimal, dependency-free HTTP/1.1 client, in the spirit
 # of Python's urllib.request but trimmed to what actually fits a scripting
 # tool: GET/POST/PUT/DELETE with headers and a body, redirects, and chunked
 # or Content-Length responses. https:// works when this cpy binary was

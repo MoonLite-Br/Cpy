@@ -1,6 +1,7 @@
 /* interp.c - tree-walking evaluator: scopes, calls, classes, exceptions, imports */
 #include <alloca.h>
 #include "cpy.h"
+#include <errno.h>
 
 Env *g_globals, *g_benv;
 Dict *g_builtins, *g_modules;
@@ -83,6 +84,16 @@ void clear_traceback(void) { g_tb_len = 0; }
 
 void report_uncaught(Value exc) {
   fflush(stdout);
+  if (exc.t == T_INST && !strcmp(((Inst *)exc.o)->cls->name->s, "SystemExit")) {
+    Value code; int rc = 0;
+    if (try_get_attr(exc, INTERN("code"), &code)) {
+      if (code.t == T_INT) rc = (int)code.i;
+      else if (code.t == T_BOOL) rc = (int)code.i;
+      else if (code.t != T_NONE) { Str *s = val_str(code); fprintf(stderr, "%s\n", s->s); odec(s); rc = 1; }
+      decref(code);
+    }
+    exit(rc);
+  }
   if (g_tb_len) fputs(g_tb, stderr);
   const char *cn = exc.t == T_INST ? ((Inst *)exc.o)->cls->name->s : type_name(exc);
   char msg[1024]; msg[0] = 0;
@@ -98,6 +109,7 @@ void report_uncaught(Value exc) {
 }
 
 void throw_value(Value exc) {
+  if (g_oom_active) oom_rearm();
   if (g_tb_len == 0) capture_tb();
   if (!g_handler) { report_uncaught(exc); exit(1); }
   Handler *h = g_handler;
@@ -118,6 +130,38 @@ void throw_error(const char *cls, const char *fmt, ...) {
   throw_value(exc);
 }
 
+
+void throw_errno(int e, const char *fn, const char *fn2) {
+  const char *cls = "OSError";
+  switch (e) {
+    case ENOENT: cls = "FileNotFoundError"; break;
+    case EEXIST: cls = "FileExistsError"; break;
+    case EACCES: case EPERM: cls = "PermissionError"; break;
+    case EISDIR: cls = "IsADirectoryError"; break;
+    case ENOTDIR: cls = "NotADirectoryError"; break;
+    case EINTR: cls = "InterruptedError"; break;
+    case ECHILD: cls = "ChildProcessError"; break;
+    case ESRCH: cls = "ProcessLookupError"; break;
+    case EAGAIN: cls = "BlockingIOError"; break;
+    case EPIPE: cls = "BrokenPipeError"; break;
+    case ECONNABORTED: cls = "ConnectionAbortedError"; break;
+    case ECONNREFUSED: cls = "ConnectionRefusedError"; break;
+    case ECONNRESET: cls = "ConnectionResetError"; break;
+    case ETIMEDOUT: cls = "TimeoutError"; break;
+  }
+  Value *c = dict_find_cstr(g_builtins, cls);
+  if (!c || g_raising) { fflush(stdout); fprintf(stderr, "cpy: fatal error: %s: %s\n", cls, strerror(e)); exit(1); }
+  Value args[5]; int n = 2;
+  args[0] = V_int(e); args[1] = V_str(strerror(e));
+  if (fn) { args[2] = V_str(fn); n = 3; }
+  if (fn2) { args[3] = V_none(); args[4] = V_str(fn2); n = 5; }
+  g_raising = 1;
+  Value exc = call_value(*c, args, n, NULL);
+  g_raising = 0;
+  decref(args[1]); if (fn) decref(args[2]); if (fn2) decref(args[4]);
+  throw_value(exc);
+}
+
 void throw_keyerror(Value key) {
   Value *c = dict_find_cstr(g_builtins, "KeyError");
   if (!c || g_raising) { fflush(stdout); fprintf(stderr, "cpy: fatal error: KeyError\n"); exit(1); }
@@ -129,7 +173,7 @@ void throw_keyerror(Value key) {
 
 /* ------------------------------------------------------- classes */
 static Str *S_getattr, *S_setattr, *S_new, *S_doc, *S_init_subclass, *S_class_getitem;
-static Class *C_object;
+Class *C_object;
 
 static Value *class_lookup(Class *c, Str *name) {
   for (int i = 0; i < c->nmro; i++) { Value *v = dict_find_str(c->mro[i]->attrs, name); if (v) return v; }
@@ -189,7 +233,7 @@ Class *make_class(Str *name, Class **bases, int nb, Dict *attrs) {
   c->h.rc = 1; c->h.type = T_CLASS; c->name = name; oinc(name); c->attrs = attrs;
   c->nbases = nb; c->bases = nb ? xmalloc(nb * sizeof(Class *)) : NULL;
   for (int i = 0; i < nb; i++) { c->bases[i] = bases[i]; oinc(bases[i]); }
-  c->base = nb ? bases[0] : NULL; c->mro = NULL; c->nmro = 0; c->has_props = 0;
+  c->base = nb ? bases[0] : NULL; c->mro = NULL; c->nmro = 0; c->has_props = 0; c->meta = NULL;
   compute_mro(c);
   for (int i = 0; i < attrs->n; i++) {
     if (attrs->e[i].key.t == T_UNDEF) continue;
@@ -208,6 +252,7 @@ Class *make_class(Str *name, Class **bases, int nb, Dict *attrs) {
       if (at->e[k].val.t == T_DESCR && ((Descr *)at->e[k].val.o)->kind == DS_PROP) c->has_props |= 1;
       Str *ks = (Str *)at->e[k].key.o;
       if (ks == S_setattr) c->has_props |= 2;
+      { Value dv = at->e[k].val; if (dv.t == T_INST && (class_lookup(((Inst *)dv.o)->cls, INTERN("__get__")) || class_lookup(((Inst *)dv.o)->cls, INTERN("__set__")))) c->has_props |= 4; }
     }
   }
   return c;
@@ -228,6 +273,33 @@ int call_dunder(Value self, const char *name, Value *args, int n, Value *out) {
   for (int i = 0; i < n; i++) a[i + 1] = args[i];
   *out = call_value(*m, a, n + 1, NULL);
   return 1;
+}
+
+
+Class *C_typebase;
+int meta_dunder(Value cv, const char *name, Value *args, int n, Value *out) {
+  Class *c = (Class *)cv.o;
+  if (!c->meta) return 0;
+  Str *nm = INTERN(name);
+  for (int i = 0; i < c->meta->nmro; i++) {
+    Value *m = dict_find_str(c->meta->mro[i]->attrs, nm);
+    if (!m) continue;
+    if (m->t == T_FUNC && ((Func *)m->o)->owner == C_typebase) return 0;
+    Value *a = alloca((n + 1) * sizeof(Value)); a[0] = cv;
+    for (int k = 0; k < n; k++) a[k + 1] = args[k];
+    *out = call_value(*m, a, n + 1, NULL);
+    return 1;
+  }
+  return 0;
+}
+void class_post_create(Class *c) {
+  Dict *at = c->attrs;
+  for (int i = 0; i < at->n; i++) {
+    if (at->e[i].key.t != T_STR || at->e[i].val.t != T_INST) continue;
+    Value dv = at->e[i].val;
+    Value *sn = class_lookup(((Inst *)dv.o)->cls, INTERN("__set_name__"));
+    if (sn) { Value args[3] = {dv, V_obj(c, T_CLASS), at->e[i].key}; Value r = call_value(*sn, args, 3, NULL); decref(r); }
+  }
 }
 
 /* ----------------------------------------------------- attributes */
@@ -261,6 +333,16 @@ Value get_attr(Value obj, Str *name) {
       v = class_lookup(cls, name);
       if (v && v->t == T_DESCR && ((Descr *)v->o)->kind == DS_PROP) return bind_class_attr(obj, *v, cls, 1);
     }
+    if (cls->has_props & 4) {
+      v = class_lookup(cls, name);
+      if (v && v->t == T_INST) {
+        Class *dc = ((Inst *)v->o)->cls;
+        Value *g = class_lookup(dc, INTERN("__get__"));
+        if (g && (class_lookup(dc, INTERN("__set__")) || !dict_find_str(in->attrs, name))) {
+          Value args[3] = {*v, obj, V_obj(cls, T_CLASS)}; return call_value(*g, args, 3, NULL);
+        }
+      }
+    }
     v = dict_find_str(in->attrs, name);
     if (v) return inc(*v);
     v = class_lookup(cls, name);
@@ -277,7 +359,23 @@ Value get_attr(Value obj, Str *name) {
     Class *c = (Class *)obj.o;
     if (name == S_name) return inc(V_obj(c->name, T_STR));
     Value *v = class_lookup(c, name);
-    if (v) return bind_class_attr(obj, *v, c, 0);
+    if (v) {
+      if (v->t == T_INST) {
+        Value *g = class_lookup(((Inst *)v->o)->cls, INTERN("__get__"));
+        if (g) { Value args[3] = {*v, V_none(), obj}; return call_value(*g, args, 3, NULL); }
+      }
+      return bind_class_attr(obj, *v, c, 0);
+    }
+    if (c->meta) {
+      for (int i = 0; i < c->meta->nmro; i++) {
+        Value *mv = dict_find_str(c->meta->mro[i]->attrs, name);
+        if (mv) {
+          if (mv->t == T_FUNC) return make_bound(obj, *mv);
+          if (mv->t == T_DESCR && ((Descr *)mv->o)->kind == DS_PROP) return call_value(((Descr *)mv->o)->fget, &obj, 1, NULL);
+          return bind_class_attr(obj, *mv, c->meta, 0);
+        }
+      }
+    }
     if (name == S_mro) { List *l = list_new(c->nmro); l->h.type = T_TUPLE; for (int i = 0; i < c->nmro; i++) list_append(l, V_obj(c->mro[i], T_CLASS)); return V_obj(l, T_TUPLE); }
     if (name == S_bases) { List *l = list_new(c->nbases); l->h.type = T_TUPLE; for (int i = 0; i < c->nbases; i++) list_append(l, V_obj(c->bases[i], T_CLASS)); return V_obj(l, T_TUPLE); }
     if (name == S_dict) return inc(V_obj(c->attrs, T_DICT));
@@ -295,12 +393,17 @@ Value get_attr(Value obj, Str *name) {
   case T_SUPER: {
     Super *sp = (Super *)obj.o;
     Class *ic = sp->self.t == T_INST ? ((Inst *)sp->self.o)->cls : sp->self.t == T_CLASS ? (Class *)sp->self.o : NULL;
+    int meta_mode = 0;
+    if (ic && sp->self.t == T_CLASS && ic->meta) {   /* super() inside a metaclass method: walk the metaclass MRO */
+      int found = 0; for (int q = 0; q < ic->nmro; q++) if (ic->mro[q] == sp->owner) found = 1;
+      if (!found) for (int q = 0; q < ic->meta->nmro; q++) if (ic->meta->mro[q] == sp->owner) { ic = ic->meta; meta_mode = 1; break; }
+    }
     if (ic) {
       int k = 0;
       for (; k < ic->nmro; k++) if (ic->mro[k] == sp->owner) break;
       for (k++; k < ic->nmro; k++) {
         Value *v = dict_find_str(ic->mro[k]->attrs, name);
-        if (v) return bind_class_attr(sp->self, *v, ic, sp->self.t == T_INST);
+        if (v) return bind_class_attr(sp->self, *v, ic, sp->self.t == T_INST || meta_mode);
       }
     }
     Value dm = default_object_method(sp->self, name);
@@ -349,6 +452,13 @@ void set_attr(Value obj, Str *name, Value v) {
   case T_INST: {
     Inst *in = (Inst *)obj.o; Class *cls = in->cls;
     if (cls->has_props) {
+      if (cls->has_props & 4) {
+        Value *cv = class_lookup(cls, name);
+        if (cv && cv->t == T_INST) {
+          Value *st = class_lookup(((Inst *)cv->o)->cls, INTERN("__set__"));
+          if (st) { Value args[3] = {*cv, obj, v}; Value r = call_value(*st, args, 3, NULL); decref(r); return; }
+        }
+      }
       if (cls->has_props & 1) {
         Value *cv = class_lookup(cls, name);
         if (cv && cv->t == T_DESCR && ((Descr *)cv->o)->kind == DS_PROP) {
@@ -404,23 +514,42 @@ static Value repeat_seq(Value s, int64_t n) {
     for (int64_t i = 0; i < n; i++) buf_add(&b, st->s, st->len);
     return buf_to_str(&b);
   }
-  List *src = (List *)s.o; List *l = list_new((int)(src->len * n)); l->h.type = s.t;
-  for (int64_t i = 0; i < n; i++) for (int j = 0; j < src->len; j++) list_append(l, src->items[j]);
+  List *src = (List *)s.o;
+  if (src->len && n > (int64_t)(INT32_MAX / 4) / src->len) throw_error("MemoryError", "list too large");
+  int total = (int)(src->len * n);
+  List *l = list_new(total); l->h.type = s.t;
+  if (total) {
+    for (int j = 0; j < src->len; j++) if (IS_OBJ(src->items[j])) src->items[j].o->rc += (int)n;   /* one incref per copy, in bulk */
+    Value *dst = l->items;
+    for (int64_t i = 0; i < n; i++) { memcpy(dst, src->items, (size_t)src->len * sizeof(Value)); dst += src->len; }
+    l->len = total;
+  }
   return V_obj(l, s.t);
 }
 
 Value binop(int op, Value a, Value b) {
+  if (a.t == T_BIGINT || b.t == T_BIGINT) {
+    if (IS_INTV(a) && IS_INTV(b) && op >= OP_ADD && op <= OP_SHR && op != OP_NEG && op != OP_POS && op != OP_INV) return big_binop(op, a, b);
+    if (a.t == T_BIGINT && b.t == T_FLOAT) a = V_float(big_to_double(a));
+    else if (b.t == T_BIGINT && a.t == T_FLOAT) b = V_float(big_to_double(b));
+    else if (op == OP_MUL && (a.t == T_STR || a.t == T_LIST || a.t == T_TUPLE || b.t == T_STR || b.t == T_LIST || b.t == T_TUPLE))
+      throw_error("OverflowError", "cannot fit 'int' into an index-sized integer");
+  }
   if (IS_NUM(a) && IS_NUM(b)) {
     if (is_intlike(a) && is_intlike(b)) {
       int64_t x = a.i, y = b.i, r;
       switch (op) {
-      case OP_ADD: if (__builtin_add_overflow(x, y, &r)) throw_error("OverflowError", "integer overflow"); return V_int(r);
-      case OP_SUB: if (__builtin_sub_overflow(x, y, &r)) throw_error("OverflowError", "integer overflow"); return V_int(r);
-      case OP_MUL: if (__builtin_mul_overflow(x, y, &r)) throw_error("OverflowError", "integer overflow"); return V_int(r);
-      case OP_DIV: if (y == 0) throw_error("ZeroDivisionError", "division by zero"); return V_float((double)x / (double)y);
+      case OP_ADD: if (__builtin_add_overflow(x, y, &r)) return big_binop(op, a, b); return V_int(r);
+      case OP_SUB: if (__builtin_sub_overflow(x, y, &r)) return big_binop(op, a, b); return V_int(r);
+      case OP_MUL: if (__builtin_mul_overflow(x, y, &r)) return big_binop(op, a, b); return V_int(r);
+      case OP_DIV:
+        if (y == 0) throw_error("ZeroDivisionError", "division by zero");
+        /* (double)x is exact only up to 2^53; beyond that double rounding can differ from CPython's correctly rounded result */
+        if ((x > ((int64_t)1 << 53) || x < -((int64_t)1 << 53) || y > ((int64_t)1 << 53) || y < -((int64_t)1 << 53))) return big_binop(op, a, b);
+        return V_float((double)x / (double)y);
       case OP_FDIV:
         if (y == 0) throw_error("ZeroDivisionError", "integer division or modulo by zero");
-        if (y == -1) { if (x == INT64_MIN) throw_error("OverflowError", "integer overflow"); return V_int(-x); }
+        if (y == -1) { if (x == INT64_MIN) return big_binop(op, a, b); return V_int(-x); }
         return V_int(floordiv_i(x, y));
       case OP_MOD:
         if (y == 0) throw_error("ZeroDivisionError", "integer division or modulo by zero");
@@ -433,9 +562,9 @@ Value binop(int op, Value a, Value b) {
         }
         int64_t res = 1, base = x, e = y;
         while (e > 0) {
-          if (e & 1) { if (__builtin_mul_overflow(res, base, &res)) throw_error("OverflowError", "integer overflow"); }
+          if (e & 1) { if (__builtin_mul_overflow(res, base, &res)) return big_binop(op, a, b); }
           e >>= 1;
-          if (e && __builtin_mul_overflow(base, base, &base)) throw_error("OverflowError", "integer overflow");
+          if (e && __builtin_mul_overflow(base, base, &base)) return big_binop(op, a, b);
         }
         return V_int(res);
       }
@@ -445,7 +574,7 @@ Value binop(int op, Value a, Value b) {
       case OP_SHL:
         if (y < 0) throw_error("ValueError", "negative shift count");
         if (x == 0) return V_int(0);
-        if (y > 62 || ((x << y) >> y) != x) throw_error("OverflowError", "integer overflow");
+        if (y > 62 || ((x << y) >> y) != x) return big_binop(op, a, b);
         return V_int(x << y);
       case OP_SHR:
         if (y < 0) throw_error("ValueError", "negative shift count");
@@ -492,13 +621,14 @@ Value binop(int op, Value a, Value b) {
       Dict *x = (Dict *)a.o, *y = (Dict *)b.o;
       Dict *r = dict_new(); r->kind = ((Dict *)a.o)->kind == DK_FROZEN ? DK_FROZEN : DK_SET; r->h.type = T_SET;
       Value rv = V_obj(r, T_SET);
+      dict_reserve(r, op == OP_BOR || op == OP_BXOR ? x->live + y->live : x->live);
       for (int i = 0; i < x->n; i++) {
         if (x->e[i].key.t == T_UNDEF) continue;
-        int iny = dict_find(y, x->e[i].key) != NULL;
-        if (op == OP_BOR || (op == OP_BAND && iny) || ((op == OP_SUB || op == OP_BXOR) && !iny)) dict_set(r, x->e[i].key, V_none());
+        int iny = dict_find_h(y, x->e[i].key, x->e[i].hash) != NULL;      /* hash is stored: no re-hashing */
+        if (op == OP_BOR || (op == OP_BAND && iny) || ((op == OP_SUB || op == OP_BXOR) && !iny)) dict_set_h(r, x->e[i].key, V_none(), x->e[i].hash);
       }
       if (op == OP_BOR || op == OP_BXOR)
-        for (int i = 0; i < y->n; i++) if (y->e[i].key.t != T_UNDEF && (op == OP_BOR || !dict_find(x, y->e[i].key))) dict_set(r, y->e[i].key, V_none());
+        for (int i = 0; i < y->n; i++) if (y->e[i].key.t != T_UNDEF && (op == OP_BOR || !dict_find_h(x, y->e[i].key, y->e[i].hash))) dict_set_h(r, y->e[i].key, V_none(), y->e[i].hash);
       return rv;
     }
     if (a.t == T_DICT && b.t == T_DICT && op == OP_BOR) {
@@ -515,6 +645,8 @@ Value binop(int op, Value a, Value b) {
     if (a.t == T_INST && call_dunder(a, dunders[op], &b, 1, &out)) return out;
     if (b.t == T_INST && call_dunder(b, rdunders[op], &a, 1, &out)) return out;
   }
+  if (op == OP_ADD && (a.t == T_STR || a.t == T_LIST || a.t == T_TUPLE) && a.t != b.t)
+    throw_error("TypeError", "can only concatenate %s (not \"%s\") to %s", type_name(a), type_name(b), type_name(a));
   throw_error("TypeError", "unsupported operand type(s) for %s: '%s' and '%s'", op_name(op), type_name(a), type_name(b));
 }
 
@@ -525,7 +657,7 @@ void cpy_frame_pop(Frame *f) { g_frame = f->prev; }
  * Each of these is a direct transcription of the matching branch of
  * binop() above (same checks, same error messages/classes), just taking
  * and returning raw int64_t/double instead of a boxed Value. They exist
- * so selfhost/codegen.cpy's unboxed ("fast") AOT tier can call a single
+ * so selfhost/codegen.cpi's unboxed ("fast") AOT tier can call a single
  * small function instead of re-emitting binop's overflow/zero-division
  * logic inline at every call site -- keeping generated C short and this
  * logic defined in exactly one place. */
@@ -573,7 +705,7 @@ double cpy_mod_d(double x, double y) {
   return r;
 }
 /* Codegen only ever calls this when it has statically proven exp >= 0
- * (a non-negative integer constant exponent -- see codegen.cpy's binop
+ * (a non-negative integer constant exponent -- see codegen.cpi's binop
  * handling); for a general/runtime-sign exponent the result's own TYPE
  * depends on the sign (int**int is int when exp>=0, float when exp<0,
  * exactly like binop()'s OP_POW below), which the fast tier's fixed
@@ -595,23 +727,26 @@ double cpy_pow_f(double base, double exp) {
 
 static Value unaryop(int op, Value a) {
   if (op == OP_NEG) {
-    if (is_intlike(a)) { if (a.i == INT64_MIN) throw_error("OverflowError", "integer overflow"); return V_int(-a.i); }
+    if (is_intlike(a)) { if (a.i == INT64_MIN) return big_neg(a); return V_int(-a.i); }
+    if (a.t == T_BIGINT) return big_neg(a);
     if (a.t == T_FLOAT) return V_float(-a.d);
     Value out; if (call_dunder(a, "__neg__", NULL, 0, &out)) return out;
     throw_error("TypeError", "bad operand type for unary -: '%s'", type_name(a));
   }
   if (op == OP_POS) {
     if (a.t == T_BOOL) return V_int(a.i);
-    if (a.t == T_INT || a.t == T_FLOAT) return a;
+    if (a.t == T_INT || a.t == T_FLOAT || a.t == T_BIGINT) return inc(a);
     throw_error("TypeError", "bad operand type for unary +: '%s'", type_name(a));
   }
   if (is_intlike(a)) return V_int(~a.i);
+  if (a.t == T_BIGINT) return big_inv(a);
   throw_error("TypeError", "bad operand type for unary ~: '%s'", type_name(a));
 }
 
 /* ------------------------------------------------- indexing & slices */
 static int64_t as_index(Value v) {
   if (is_intlike(v)) return v.i;
+  if (v.t == T_BIGINT) throw_error("IndexError", "cannot fit 'int' into an index-sized integer");
   throw_error("TypeError", "indices must be integers or slices, not %s", type_name(v));
 }
 static int64_t norm_index(int64_t i, int64_t len, const char *what) {
@@ -620,7 +755,12 @@ static int64_t norm_index(int64_t i, int64_t len, const char *what) {
   return i;
 }
 
+static int is_slice_inst(Value v, Value *lo, Value *hi, Value *st);
+static Value slice_get(Value o, Value lo, Value hi, Value st);
 Value index_get(Value o, Value i) {
+  { Value slo, shi, sst;
+    if (i.t == T_INST && (o.t == T_LIST || o.t == T_TUPLE || o.t == T_STR || o.t == T_RANGE) && is_slice_inst(i, &slo, &shi, &sst))
+      return slice_get(o, slo, shi, sst); }
   switch (o.t) {
   case T_LIST: case T_TUPLE: {
     List *l = (List *)o.o;
@@ -650,6 +790,7 @@ Value index_get(Value o, Value i) {
     return V_int(r->start + k * r->step);
   }
   case T_CLASS: {
+    { Value out; if (((Class *)o.o)->meta && meta_dunder(o, "__getitem__", &i, 1, &out)) return out; }
     Value *cg = class_lookup((Class *)o.o, S_class_getitem);
     if (cg) { Value args[2] = {o, i}; Value fnv = cg->t == T_DESCR ? ((Descr *)cg->o)->fget : *cg; Value a1[1]; (void)a1; return call_value(fnv, args, 2, NULL); }
     break;
@@ -693,8 +834,27 @@ static void slice_bounds(int64_t len, Value lo, Value hi, Value st, int64_t *sta
   *start = a; *step = s;
 }
 
+static Value make_slice(Value lo, Value hi, Value st) {
+  Value *c = dict_find_cstr(g_builtins, "slice");
+  Value args[3] = {lo, hi, st};
+  return call_value(*c, args, 3, NULL);
+}
+static int is_slice_inst(Value v, Value *lo, Value *hi, Value *st) {
+  if (v.t != T_INST || strcmp(((Inst *)v.o)->cls->name->s, "slice")) return 0;
+  Dict *d = ((Inst *)v.o)->attrs;
+  Value *a = dict_find_cstr(d, "start"), *b = dict_find_cstr(d, "stop"), *c = dict_find_cstr(d, "step");
+  *lo = a ? *a : V_none(); *hi = b ? *b : V_none(); *st = c ? *c : V_none();
+  return 1;
+}
+static Value slice_get(Value o, Value lo, Value hi, Value st);
 static Value slice_get(Value o, Value lo, Value hi, Value st) {
   int64_t start, step, count;
+  if (o.t == T_INST) {
+    Value sl = make_slice(lo, hi, st), out;
+    if (call_dunder(o, "__getitem__", &sl, 1, &out)) { decref(sl); return out; }
+    decref(sl);
+    throw_error("TypeError", "'%s' object is not subscriptable", type_name(o));
+  }
   if (o.t == T_LIST || o.t == T_TUPLE) {
     List *l = (List *)o.o;
     slice_bounds(l->len, lo, hi, st, &start, &step, &count);
@@ -726,6 +886,15 @@ static Value slice_get(Value o, Value lo, Value hi, Value st) {
 
 /* replace list[lo:hi] with the items of `v` (v may be NULL to delete) */
 static void slice_replace(Value o, Value lo, Value hi, Value st, Value *v) {
+  if (o.t == T_INST) {
+    Value sl = make_slice(lo, hi, st), out;
+    int ok;
+    if (v) { Value args[2] = {sl, *v}; ok = call_dunder(o, "__setitem__", args, 2, &out); }
+    else ok = call_dunder(o, "__delitem__", &sl, 1, &out);
+    decref(sl);
+    if (!ok) throw_error("TypeError", "'%s' object does not support slice assignment", type_name(o));
+    decref(out); return;
+  }
   if (o.t != T_LIST) throw_error("TypeError", "'%s' object does not support slice assignment", type_name(o));
   List *l = (List *)o.o; int64_t start, step, count;
   slice_bounds(l->len, lo, hi, st, &start, &step, &count);
@@ -756,6 +925,7 @@ static void slice_replace(Value o, Value lo, Value hi, Value st, Value *v) {
 }
 
 int contains(Value c, Value item) {
+  if (c.t == T_CLASS && ((Class *)c.o)->meta) { Value out; if (meta_dunder(c, "__contains__", &item, 1, &out)) { int r = val_truthy(out); decref(out); return r; } }
   switch (c.t) {
   case T_LIST: case T_TUPLE: {
     List *l = (List *)c.o;
@@ -905,6 +1075,11 @@ static void store_dynamic(Str *s, Value v, Env *env) {
   if (env->vars) dict_set_str(env->vars, s, v);
 }
 
+static const char *func_qname(Func *f) {
+  static char qb[256];
+  if (f->owner) { snprintf(qb, sizeof qb, "%s.%s", f->owner->name->s, f->name->s); return qb; }
+  return f->name->s;
+}
 static void throw_missing(const char *fname, Str **names, int cnt, const char *what) {
   char list[512]; list[0] = 0; int len = 0;
   for (int i = 0; i < cnt; i++) {
@@ -930,15 +1105,15 @@ static Value call_func(Func *f, Value *args, int n, Kw *kw) {
         Value d = f->defaults[i];
         if (d.t == T_UNDEF) missing[nm++] = fd->params[i]; else sl[i] = inc(d);
       }
-      if (nm) { odec(e); throw_missing(f->name->s, missing, nm, "positional"); }
+      if (nm) { odec(e); throw_missing(func_qname(f), missing, nm, "positional"); }
     }
     if (star >= 0) { List *l = list_new(0); l->h.type = T_TUPLE; sl[star] = V_obj(l, T_TUPLE); }
   } else {
     if (n > nn && star < 0) {
       int nd = 0; for (int i = 0; i < nn; i++) if (f->defaults[i].t != T_UNDEF) nd++;
       odec(e);
-      if (nd) throw_error("TypeError", "%s() takes from %d to %d positional arguments but %d %s given", f->name->s, nn - nd, nn, n, n == 1 ? "was" : "were");
-      throw_error("TypeError", "%s() takes %d positional argument%s but %d %s given", f->name->s, nn, nn == 1 ? "" : "s", n, n == 1 ? "was" : "were");
+      if (nd) throw_error("TypeError", "%s() takes from %d to %d positional arguments but %d %s given", func_qname(f), nn - nd, nn, n, n == 1 ? "was" : "were");
+      throw_error("TypeError", "%s() takes %d positional argument%s but %d %s given", func_qname(f), nn, nn == 1 ? "" : "s", n, n == 1 ? "was" : "were");
     }
     for (int i = 0; i < n && i < nn; i++) sl[i] = inc(args[i]);
     if (star >= 0) {
@@ -956,7 +1131,7 @@ static Value call_func(Func *f, Value *args, int n, Kw *kw) {
       if (p < 0) {
         if (kwd) { dict_set_str(kwd, kw->names[j], kw->vals[j]); continue; }
         const char *nm = kw->names[j]->s; odec(e);
-        throw_error("TypeError", "%s() got an unexpected keyword argument '%s'", f->name->s, nm);
+        throw_error("TypeError", "%s() got an unexpected keyword argument '%s'", func_qname(f), nm);
       }
       if (sl[p].t != T_UNDEF) { const char *nm = kw->names[j]->s; odec(e); throw_error("TypeError", "%s() got multiple values for argument '%s'", f->name->s, nm); }
       sl[p] = inc(kw->vals[j]);
@@ -965,14 +1140,14 @@ static Value call_func(Func *f, Value *args, int n, Kw *kw) {
     for (int i = 0; i < nn; i++) if (sl[i].t == T_UNDEF) {
       if (f->defaults[i].t != T_UNDEF) sl[i] = inc(f->defaults[i]); else missing[nm++] = fd->params[i];
     }
-    if (nm) { odec(e); throw_missing(f->name->s, missing, nm, "positional"); }
+    if (nm) { odec(e); throw_missing(func_qname(f), missing, nm, "positional"); }
     for (int i = 0; i < nko; i++) {
       int p = ko0 + i;
       if (sl[p].t == T_UNDEF) {
         if (f->defaults[p].t != T_UNDEF) sl[p] = inc(f->defaults[p]); else missing[nm++] = fd->params[p];
       }
     }
-    if (nm) { odec(e); throw_missing(f->name->s, missing, nm, "keyword-only"); }
+    if (nm) { odec(e); throw_missing(func_qname(f), missing, nm, "keyword-only"); }
   }
 
   if (fd->is_gen || fd->is_async) return make_generator(f, e);
@@ -991,7 +1166,15 @@ static Value call_func(Func *f, Value *args, int n, Kw *kw) {
   return ret;
 }
 
+Value instantiate_nometa(Class *cls, Value *args, int n, Kw *kw);
 static Value instantiate(Class *cls, Value *args, int n, Kw *kw) {
+  if (cls->meta && !kw) {
+    Value cv = V_obj(cls, T_CLASS), out;
+    if (meta_dunder(cv, "__call__", args, n, &out)) return out;
+  }
+  return instantiate_nometa(cls, args, n, kw);
+}
+Value instantiate_nometa(Class *cls, Value *args, int n, Kw *kw) {
   Value *nw = class_lookup(cls, S_new);
   if (nw) {
     Value nf = nw->t == T_DESCR ? ((Descr *)nw->o)->fget : *nw;
@@ -1094,6 +1277,8 @@ static void unpack_into(Node *t, Value v, Env *env) {
     decref(lv);
     return;
   }
+  if (v.t == T_INT || v.t == T_FLOAT || v.t == T_BOOL || v.t == T_NONE || v.t == T_BIGINT)
+    throw_error("TypeError", "cannot unpack non-iterable %s object", type_name(v));
   Value small[8]; Value *items = t->nv < 8 ? small : xmalloc((t->nv + 1) * sizeof(Value));
   int cnt = 0, cap = t->nv + 1, extra = 0;
   Iter it; iter_init(&it, v); Value x;
@@ -1305,7 +1490,10 @@ static Value __attribute__((noinline)) eval_cold(Node *n, Env *env) {
       Value v = eval(p->a, env);
       if (p->op == 'r') { Str *r = val_repr(v); decref(v); v = V_obj(r, T_STR); }
       else if (p->op == 's') { Str *r = val_str(v); decref(v); v = V_obj(r, T_STR); }
-      Value f = format_value(v, p->s ? p->s->s : NULL);
+      Value spv = V_undef(); const char *spec = p->s ? p->s->s : NULL;
+      if (p->b) { spv = eval(p->b, env); spec = ((Str *)spv.o)->s; }
+      Value f = format_value(v, spec);
+      if (p->b) decref(spv);
       buf_add(&b, ((Str *)f.o)->s, ((Str *)f.o)->len);
       decref(f); decref(v);
     }
@@ -1729,14 +1917,53 @@ static int __attribute__((noinline)) exec_cold(Node *n, Env *env) {
       if (nb >= 16) throw_error("TypeError", "too many base classes");
       Value bv = eval(n->a->v[i], env);
       if (bv.t == T_INST) { decref(bv); continue; }   /* typing.Generic[T] and friends */
+      if (bv.t == T_BUILTIN && !strcmp(((Builtin *)bv.o)->name, "type")) {
+        Value m = import_module(INTERN("_builtin_bases"));
+        Value *c = dict_find_cstr(((Module *)m.o)->attrs, "_TypeBase");
+        if (c && c->t == T_CLASS) { C_typebase = (Class *)c->o; decref(bv); bv = inc(*c); }
+        decref(m);
+      }
+      if (bv.t == T_BUILTIN) {
+        const char *bn = ((Builtin *)bv.o)->name;
+        if (!strcmp(bn, "list") || !strcmp(bn, "dict") || !strcmp(bn, "str") || !strcmp(bn, "int") || !strcmp(bn, "float") ||
+            !strcmp(bn, "tuple") || !strcmp(bn, "set") || !strcmp(bn, "frozenset") || !strcmp(bn, "bool")) {
+          Value m = import_module(INTERN("_builtin_bases")); char nm[32]; snprintf(nm, sizeof nm, "_%s_base", bn);
+          Value *c = dict_find_cstr(((Module *)m.o)->attrs, nm);
+          if (c && c->t == T_CLASS) { decref(bv); bv = inc(*c); }
+          decref(m);
+        }
+      }
       if (bv.t != T_CLASS) throw_error("TypeError", "bases must be classes, not %s", type_name(bv));
       bvals[nb] = bv; bases[nb] = (Class *)bv.o; nb++;
     }
+    Class *meta = NULL; Value metav = V_undef();
+    if (n->c) { metav = eval(n->c, env); if (metav.t == T_CLASS) meta = (Class *)metav.o; }
+    else for (int i = 0; i < nb; i++) if (bases[i]->meta) { meta = bases[i]->meta; break; }
     Env *ce = env_new_dict(env, env->globals); ce->is_class = 1;
     exec_block(n->v, n->nv, ce);
     oinc(ce->vars);
     if (nb == 0 && C_object) { bases[0] = C_object; nb = 1; bvals[0] = V_none(); }
-    Class *c = make_class(n->s, bases, nb, ce->vars);
+    Class *c;
+    if (meta) {
+      List *bl = list_new(nb); bl->h.type = T_TUPLE;
+      for (int i = 0; i < nb; i++) if (bases[i] != C_object || bvals[i].t != T_NONE) list_append(bl, V_obj(bases[i], T_CLASS));
+      Value btup = V_obj(bl, T_TUPLE), nsd = V_obj(ce->vars, T_DICT), nmv = V_obj(n->s, T_STR), mv = V_obj(meta, T_CLASS);
+      Value *nw = class_lookup(meta, S_new);
+      Value a4[4] = {mv, nmv, btup, nsd};
+      Value cv = call_value(*nw, a4, 4, NULL);
+      if (cv.t != T_CLASS) throw_error("TypeError", "metaclass __new__ must return a class");
+      c = (Class *)cv.o;
+      Value *ini = class_lookup(meta, S_init);
+      if (ini && !(ini->t == T_FUNC && ((Func *)ini->o)->owner == C_typebase)) {
+        Value a4i[4] = {cv, nmv, btup, nsd}; Value r = call_value(*ini, a4i, 4, NULL); decref(r);
+      }
+      decref(btup);
+      if (metav.t != T_UNDEF) decref(metav);
+    } else {
+      c = make_class(n->s, bases, nb, ce->vars);
+      class_post_create(c);
+      if (metav.t != T_UNDEF) decref(metav);
+    }
     if (!C_object && n->s->len == 6 && !strcmp(n->s->s, "object")) { C_object = c; oinc(c); }
     for (int i = 0; i < nb; i++) if (bases[i] != C_object || bvals[i].t != T_NONE) decref(bvals[i]);
     odec(ce);
@@ -1757,7 +1984,13 @@ static int __attribute__((noinline)) exec_cold(Node *n, Env *env) {
     if (env->is_class && n->a->k == N_NAME) {
       Value *ann = dict_find_cstr(env->vars, "__annotations__");
       if (!ann) { Value d = V_obj(dict_new(), T_DICT); dict_set_cstr(env->vars, "__annotations__", d); decref(d); ann = dict_find_cstr(env->vars, "__annotations__"); }
-      dict_set((Dict *)ann->o, V_obj(n->a->s, T_STR), V_none());
+      Value av = V_none();
+      if (n->c) {
+        Handler h; h.prev = g_handler; h.frame = g_frame; h.depth = g_depth; h.exc = V_none(); g_handler = &h;
+        if (setjmp(h.jb) == 0) { av = eval(n->c, env); g_handler = h.prev; }
+        else { g_handler = h.prev; g_frame = h.frame; g_depth = h.depth; decref(h.exc); av = V_none(); }
+      }
+      dict_set((Dict *)ann->o, V_obj(n->a->s, T_STR), av); decref(av);
     }
     if (n->b) {
       Value v = eval(n->b, env);
@@ -1782,6 +2015,17 @@ static int __attribute__((noinline)) exec_cold(Node *n, Env *env) {
     if (e.t == T_CLASS) { Value r = call_value(e, NULL, 0, NULL); decref(e); e = r; }
     g_line = n->line;
     if (e.t != T_INST || !is_instance_of(e, C_BaseException)) throw_error("TypeError", "exceptions must derive from BaseException");
+    if (n->b) {
+      Value c = eval(n->b, env);
+      if (c.t == T_CLASS) { Value r = call_value(c, NULL, 0, NULL); decref(c); c = r; }
+      if (c.t != T_NONE && !(c.t == T_INST && is_instance_of(c, C_BaseException))) throw_error("TypeError", "exception causes must derive from BaseException");
+      set_attr(e, INTERN("__cause__"), c); decref(c);
+      set_attr(e, INTERN("__suppress_context__"), V_bool(1));
+    }
+    { Value cur = g_frame ? g_frame->exc : V_none();
+      if (cur.t == T_INST && cur.o != e.o) {
+        Value old; if (try_get_attr(e, INTERN("__context__"), &old)) { int none = old.t == T_NONE; decref(old); if (none) set_attr(e, INTERN("__context__"), cur); }
+      } }
     throw_value(e);
   }
   case N_ASSERT: {
@@ -1923,7 +2167,7 @@ static char *find_module_source(const char *dotted, char *path, size_t psz, int 
   for (const char *p = dotted; *p && k < sizeof rel - 1; p++) rel[k++] = *p == '.' ? '/' : *p;
   rel[k] = 0;
   List *sp = (List *)get_sys_path().o;
-  static const char *exts[] = {".cpy", ".py"};
+  static const char *exts[] = {".cpi", ".py"};
   for (int i = 0; i < sp->len; i++) {
     if (sp->items[i].t != T_STR) continue;
     const char *dir = ((Str *)sp->items[i].o)->s;
@@ -1960,7 +2204,7 @@ Value import_module(Str *name) {
   if (!src) {
     for (int i = 0; g_stdlib[i].name; i++) if (!strcmp(g_stdlib[i].name, name->s)) { src = xstrdup(g_stdlib[i].src); snprintf(path, sizeof path, "<stdlib:%s>", name->s); fname = path; break; }
   }
-  if (!src) { decref(parent); throw_error("ImportError", "No module named '%s'", name->s); }
+  if (!src) { decref(parent); throw_error("ModuleNotFoundError", "No module named '%s'", name->s); }
   Env *menv = env_new_dict(NULL, NULL);
   { Value nm = V_str(name->s); dict_set_str(menv->vars, S_name, nm); decref(nm);
     Value fv = V_str(fname); dict_set_cstr(menv->vars, "__file__", fv); decref(fv);
@@ -2005,41 +2249,130 @@ static Str *resolve_relative(Str *mod, int level, Env *env) {
 static const char *PRELUDE =
   "class object:\n    pass\n"
   "class BaseException:\n"
-  "    def __init__(self, msg=\"\"):\n        self.msg = msg\n"
-  "    def __str__(self):\n        return str(self.msg)\n"
+  "    __cause__ = None\n    __context__ = None\n    __suppress_context__ = False\n    __traceback__ = None\n"
+  "    def __init__(self, *args):\n        self.args = args\n"
+  "    def __str__(self):\n"
+  "        a = self.args\n"
+  "        if len(a) == 0: return ''\n"
+  "        if len(a) == 1: return str(a[0])\n"
+  "        return str(a)\n"
+  "    def __repr__(self):\n"
+  "        a = self.args\n"
+  "        n = type(self).__name__\n"
+  "        if len(a) == 1: return n + '(' + repr(a[0]) + ')'\n"
+  "        return n + repr(a)\n"
+  "    def with_traceback(self, tb):\n        self.__traceback__ = tb\n        return self\n"
+  "    def add_note(self, note):\n"
+  "        if not hasattr(self, '__notes__'): self.__notes__ = []\n"
+  "        self.__notes__.append(note)\n"
   "class Exception(BaseException): pass\n"
   "class ArithmeticError(Exception): pass\n"
   "class ZeroDivisionError(ArithmeticError): pass\n"
   "class OverflowError(ArithmeticError): pass\n"
+  "class FloatingPointError(ArithmeticError): pass\n"
+  "class MemoryError(Exception): pass\n"
   "class LookupError(Exception): pass\n"
   "class IndexError(LookupError): pass\n"
-  "class KeyError(LookupError):\n    def __str__(self):\n        return repr(self.msg)\n"
+  "class KeyError(LookupError):\n"
+  "    def __str__(self):\n"
+  "        if len(self.args) == 1: return repr(self.args[0])\n"
+  "        return BaseException.__str__(self)\n"
   "class ValueError(Exception): pass\n"
+  "class UnicodeError(ValueError): pass\n"
+  "class UnicodeDecodeError(UnicodeError): pass\n"
+  "class UnicodeEncodeError(UnicodeError): pass\n"
+  "class UnicodeTranslateError(UnicodeError): pass\n"
   "class TypeError(Exception): pass\n"
-  "class NameError(Exception): pass\n"
+  "class NameError(Exception):\n"
+  "    def __init__(self, *args, name=None):\n        self.args = args\n        self.name = name\n"
   "class UnboundLocalError(NameError): pass\n"
-  "class AttributeError(Exception): pass\n"
+  "class AttributeError(Exception):\n"
+  "    def __init__(self, *args, name=None, obj=None):\n        self.args = args\n        self.name = name\n        self.obj = obj\n"
   "class RuntimeError(Exception): pass\n"
   "class RecursionError(RuntimeError): pass\n"
   "class NotImplementedError(RuntimeError): pass\n"
-  "class ImportError(Exception): pass\n"
-  "class SyntaxError(Exception): pass\n"
+  "class PythonFinalizationError(RuntimeError): pass\n"
+  "class ImportError(Exception):\n"
+  "    def __init__(self, *args, name=None, path=None):\n        self.args = args\n        self.name = name\n        self.path = path\n        self.msg = args[0] if args else None\n"
+  "class ModuleNotFoundError(ImportError):\n"
+  "    def __init__(self, *args, name=None, path=None):\n"
+  "        ImportError.__init__(self, *args, name=name, path=path)\n"
+  "        if name is None and args and isinstance(args[0], str) and args[0].startswith(\"No module named '\"):\n"
+  "            self.name = args[0][17:-1]\n"
+  "class SyntaxError(Exception):\n"
+  "    def __init__(self, *args):\n"
+  "        self.args = args\n"
+  "        self.msg = args[0] if args else None\n"
+  "        self.filename = None\n        self.lineno = None\n        self.offset = None\n        self.text = None\n"
+  "        if len(args) > 1 and isinstance(args[1], tuple) and len(args[1]) >= 4:\n"
+  "            self.filename, self.lineno, self.offset, self.text = args[1][:4]\n"
+  "class IndentationError(SyntaxError): pass\n"
+  "class TabError(IndentationError): pass\n"
   "class AssertionError(Exception): pass\n"
-  "class StopIteration(Exception): pass\n"
+  "class StopIteration(Exception):\n"
+  "    def __init__(self, *args):\n        self.args = args\n        self.value = args[0] if args else None\n"
+  "class StopAsyncIteration(Exception): pass\n"
   "class EOFError(Exception): pass\n"
-  "class OSError(Exception): pass\n"
+  "class BufferError(Exception): pass\n"
+  "class ReferenceError(Exception): pass\n"
+  "class SystemError(Exception): pass\n"
+  "class OSError(Exception):\n"
+  "    def __init__(self, *args):\n"
+  "        self.args = args\n"
+  "        self.errno = None\n        self.strerror = None\n        self.filename = None\n        self.filename2 = None\n"
+  "        if len(args) >= 2:\n"
+  "            self.errno = args[0]\n            self.strerror = args[1]\n"
+  "            if len(args) >= 3: self.filename = args[2]\n"
+  "            if len(args) >= 5: self.filename2 = args[4]\n"
+  "    def __str__(self):\n"
+  "        if self.errno is not None and self.strerror is not None:\n"
+  "            if self.filename is not None:\n"
+  "                if self.filename2 is not None:\n"
+  "                    return '[Errno %d] %s: %r -> %r' % (self.errno, self.strerror, self.filename, self.filename2)\n"
+  "                return '[Errno %d] %s: %r' % (self.errno, self.strerror, self.filename)\n"
+  "            return '[Errno %d] %s' % (self.errno, self.strerror)\n"
+  "        return BaseException.__str__(self)\n"
   "class FileNotFoundError(OSError): pass\n"
   "class FileExistsError(OSError): pass\n"
+  "class PermissionError(OSError): pass\n"
+  "class IsADirectoryError(OSError): pass\n"
+  "class NotADirectoryError(OSError): pass\n"
+  "class InterruptedError(OSError): pass\n"
+  "class ChildProcessError(OSError): pass\n"
+  "class ProcessLookupError(OSError): pass\n"
+  "class BlockingIOError(OSError): pass\n"
   "class TimeoutError(OSError): pass\n"
   "class ConnectionError(OSError): pass\n"
+  "class BrokenPipeError(ConnectionError): pass\n"
+  "class ConnectionAbortedError(ConnectionError): pass\n"
   "class ConnectionRefusedError(ConnectionError): pass\n"
   "class ConnectionResetError(ConnectionError): pass\n"
   "class SSLError(OSError): pass\n"
   "class SSLCertVerificationError(SSLError): pass\n"
+  "class Warning(Exception): pass\n"
+  "class UserWarning(Warning): pass\n"
+  "class DeprecationWarning(Warning): pass\n"
+  "class PendingDeprecationWarning(Warning): pass\n"
+  "class SyntaxWarning(Warning): pass\n"
+  "class RuntimeWarning(Warning): pass\n"
+  "class FutureWarning(Warning): pass\n"
+  "class ImportWarning(Warning): pass\n"
+  "class UnicodeWarning(Warning): pass\n"
+  "class BytesWarning(Warning): pass\n"
+  "class ResourceWarning(Warning): pass\n"
+  "class EncodingWarning(Warning): pass\n"
   "class KeyboardInterrupt(BaseException): pass\n"
   "class GeneratorExit(BaseException): pass\n"
-  "class SystemExit(BaseException): pass\n"
-  "IOError = OSError\n";
+  "class SystemExit(BaseException):\n"
+  "    def __init__(self, *args):\n        self.args = args\n        self.code = args[0] if args else None\n"
+  "class BaseExceptionGroup(BaseException):\n"
+  "    def __init__(self, message, exceptions):\n"
+  "        self.args = (message, exceptions)\n        self.message = message\n        self.exceptions = tuple(exceptions)\n"
+  "    def __str__(self):\n"
+  "        n = len(self.exceptions)\n"
+  "        return '%s (%d sub-exception%s)' % (self.message, n, '' if n == 1 else 's')\n"
+  "class ExceptionGroup(BaseExceptionGroup, Exception): pass\n"
+  "IOError = OSError\nEnvironmentError = OSError\n";
 
 void interp_init(void) {
   S_init = INTERN("__init__"); S_name = INTERN("__name__"); S_str = INTERN("__str__"); S_repr = INTERN("__repr__");
@@ -2055,6 +2388,9 @@ void interp_init(void) {
   C_BaseException = (Class *)dict_find_cstr(g_builtins, "BaseException")->o;
   g_globals = env_new_dict(NULL, NULL);
   Value mn = V_str("__main__"); dict_set_str(g_globals->vars, S_name, mn); decref(mn);
+  { Handler h; h.prev = g_handler; h.frame = g_frame; h.depth = g_depth; h.exc = V_none(); g_handler = &h;
+    if (setjmp(h.jb) == 0) { Value m = import_module(INTERN("_prelude")); decref(m); g_handler = h.prev; }
+    else { g_handler = h.prev; fprintf(stderr, "cpy: failed to load _prelude\n"); report_uncaught(h.exc); exit(1); } }
 }
 
 void eval_assign(Node *t, Value v, Env *env) { assign_target(t, v, env); }

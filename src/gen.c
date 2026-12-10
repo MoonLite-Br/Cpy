@@ -394,10 +394,18 @@ static int step_iterobj(Iterobj *o, Value *out) {
   case IT_ZIP: {
     List *its = (List *)o->b.o; int n = its->len;
     if (n == 0) return 0;
-    Value *row = xmalloc(n * sizeof(Value)); int got = 0;
-    for (int i = 0; i < n; i++) { if (!iter_step(its->items[i], &row[i])) { for (int k = 0; k < got; k++) decref(row[k]); free(row); return 0; } got++; }
+    Value stackrow[8]; Value *row = n <= 8 ? stackrow : xmalloc(n * sizeof(Value)); int got = 0;
+    for (int i = 0; i < n; i++) { if (!iter_step(its->items[i], &row[i])) { for (int k = 0; k < got; k++) decref(row[k]); if (row != stackrow) free(row); return 0; } got++; }
+    /* CPython trick: if the previous tuple is no longer referenced by anyone else, refill it in place */
+    if (o->c.t == T_TUPLE && o->c.o->rc == 1 && ((List *)o->c.o)->len == n) {
+      List *t = (List *)o->c.o;
+      for (int i = 0; i < n; i++) { Value old = t->items[i]; t->items[i] = row[i]; decref(old); }
+      if (row != stackrow) free(row);
+      incref(o->c); *out = o->c; return 1;
+    }
     Value t = V_tuple(row, n); for (int i = 0; i < n; i++) decref(row[i]);
-    free(row); *out = t; return 1;
+    if (row != stackrow) free(row);
+    decref(o->c); o->c = t; incref(t); *out = t; return 1;
   }
   case IT_ZIPLONG: {
     List *its = (List *)o->b.o; int n = its->len, alive = 0;
@@ -415,8 +423,14 @@ static int step_iterobj(Iterobj *o, Value *out) {
   case IT_ENUM: {
     Value x;
     if (!iter_step(o->b, &x)) return 0;
+    if (o->c.t == T_TUPLE && o->c.o->rc == 1) {                 /* reuse the previous (n, item) tuple */
+      List *t = (List *)o->c.o; Value old1 = t->items[1];
+      t->items[0] = V_int(o->i++); t->items[1] = x; decref(old1);
+      incref(o->c); *out = o->c; return 1;
+    }
     Value pair[2] = {V_int(o->i++), x};
-    *out = V_tuple(pair, 2); decref(x); return 1;
+    Value t = V_tuple(pair, 2); decref(x);
+    decref(o->c); o->c = t; incref(t); *out = t; return 1;
   }
   case IT_CALLIT: {
     Value r = call_value(o->a, NULL, 0, NULL);

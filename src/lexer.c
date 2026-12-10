@@ -12,7 +12,7 @@ static Token mk(TokKind k, int line) {
   Token t; memset(&t, 0, sizeof t); t.k = k; t.line = line; return t;
 }
 
-static void utf8_put(Buf *b, unsigned cp) {
+void utf8_put(Buf *b, unsigned cp) {
   if (cp < 0x80) buf_addc(b, (char)cp);
   else if (cp < 0x800) { buf_addc(b, (char)(0xC0 | (cp >> 6))); buf_addc(b, (char)(0x80 | (cp & 0x3F))); }
   else if (cp < 0x10000) { buf_addc(b, (char)(0xE0 | (cp >> 12))); buf_addc(b, (char)(0x80 | ((cp >> 6) & 0x3F))); buf_addc(b, (char)(0x80 | (cp & 0x3F))); }
@@ -34,7 +34,12 @@ char *decode_escapes(const char *s, int len, int *outlen) {
     case 'n': buf_addc(&b, '\n'); break;
     case 't': buf_addc(&b, '\t'); break;
     case 'r': buf_addc(&b, '\r'); break;
-    case '0': buf_addc(&b, '\0'); break;
+    case '0': case '1': case '2': case '3': case '4': case '5': case '6': case '7': {
+      unsigned v = c - '0'; int k = 0;
+      while (k < 2 && i + 1 < len && s[i + 1] >= '0' && s[i + 1] <= '7') { v = v * 8 + (s[++i] - '0'); k++; }
+      if (v == 0) buf_addc(&b, '\0'); else utf8_put(&b, v);
+      break;
+    }
     case 'a': buf_addc(&b, '\a'); break;
     case 'b': buf_addc(&b, '\b'); break;
     case 'f': buf_addc(&b, '\f'); break;
@@ -44,7 +49,7 @@ char *decode_escapes(const char *s, int len, int *outlen) {
     case '"': buf_addc(&b, '"'); break;
     case '\n': break;
     case 'x': {
-      if (i + 2 < len + 0 && hexv(s[i + 1]) >= 0 && hexv(s[i + 2]) >= 0) { buf_addc(&b, (char)(hexv(s[i + 1]) * 16 + hexv(s[i + 2]))); i += 2; }
+      if (i + 2 < len + 0 && hexv(s[i + 1]) >= 0 && hexv(s[i + 2]) >= 0) { utf8_put(&b, (unsigned)(hexv(s[i + 1]) * 16 + hexv(s[i + 2]))); i += 2; }
       else { buf_addc(&b, '\\'); buf_addc(&b, 'x'); }
       break;
     }
@@ -107,12 +112,12 @@ Token *lex(const char *src, const char *file, int *ntok) {
     }
     last_nl = 0;
     /* string with optional prefix */
-    int pi = i, raw = 0, isf = 0;
+    int pi = i, raw = 0, isf = 0, isb = 0;
     if (is_id_start(c)) {
       int k = i;
       while (k < i + 2 && (src[k] == 'r' || src[k] == 'R' || src[k] == 'f' || src[k] == 'F' || src[k] == 'b' || src[k] == 'B' || src[k] == 'u' || src[k] == 'U')) k++;
       if (k > i && (src[k] == '"' || src[k] == '\'')) {
-        for (int m = i; m < k; m++) { if (src[m] == 'r' || src[m] == 'R') raw = 1; if (src[m] == 'f' || src[m] == 'F') isf = 1; }
+        for (int m = i; m < k; m++) { if (src[m] == 'r' || src[m] == 'R') raw = 1; if (src[m] == 'f' || src[m] == 'F') isf = 1; if (src[m] == 'b' || src[m] == 'B') isb = 1; }
         pi = k;
         goto do_string;
       }
@@ -136,7 +141,7 @@ Token *lex(const char *src, const char *file, int *ntok) {
       }
       int slen = j - sstart;
       Token t = mk(isf ? TK_FSTR : TK_STR, start_line);
-      t.raw = raw;
+      t.raw = raw; t.i = isb;
       if (isf || raw) { t.text = xmalloc(slen + 1); memcpy(t.text, src + sstart, slen); t.text[slen] = 0; t.len = slen; }
       else { t.text = decode_escapes(src + sstart, slen, &t.len); }
       tv_push(&tv, t);
@@ -145,34 +150,42 @@ Token *lex(const char *src, const char *file, int *ntok) {
     }
     if (isdigit(c) || (c == '.' && isdigit((unsigned char)src[i + 1]))) {
       int j = i; Token t = mk(TK_INT, line);
-      char nb[128]; int nn = 0;
+      /* size the digit buffer from the literal's own extent: number literals of any length (big ints) */
+      int span = 0;
+      while (isalnum((unsigned char)src[i + span]) || src[i + span] == '_' || src[i + span] == '.' ||
+             ((src[i + span] == '+' || src[i + span] == '-') && span > 0 && (src[i + span - 1] == 'e' || src[i + span - 1] == 'E'))) span++;
+      int nbcap = span + 8;
+      char *nb = xmalloc((size_t)nbcap); int nn = 0;
       if (c == '0' && (src[i + 1] == 'x' || src[i + 1] == 'X' || src[i + 1] == 'b' || src[i + 1] == 'B' || src[i + 1] == 'o' || src[i + 1] == 'O')) {
         int base = (src[i + 1] == 'x' || src[i + 1] == 'X') ? 16 : (src[i + 1] == 'b' || src[i + 1] == 'B') ? 2 : 8;
         j = i + 2;
-        while (isalnum((unsigned char)src[j]) || src[j] == '_') { if (src[j] != '_' && nn < 120) nb[nn++] = src[j]; j++; }
+        while (isalnum((unsigned char)src[j]) || src[j] == '_') { if (src[j] != '_' && nn < nbcap - 2) nb[nn++] = src[j]; j++; }
         nb[nn] = 0;
-        char *end; t.i = (int64_t)strtoull(nb, &end, base);
+        char *end; errno = 0; unsigned long long uv = strtoull(nb, &end, base);
         if (*end || !nn) lex_error(file, line, "invalid number literal");
+        if (errno || uv > (unsigned long long)INT64_MAX) { t.text = xstrdup(nb); t.len = nn; t.raw = base; t.i = 0; }   /* big literal: parser builds the bigint */
+        else t.i = (int64_t)uv;
       } else {
         int isfl = 0;
-        while (isdigit((unsigned char)src[j]) || src[j] == '_') { if (src[j] != '_' && nn < 120) nb[nn++] = src[j]; j++; }
+        while (isdigit((unsigned char)src[j]) || src[j] == '_') { if (src[j] != '_' && nn < nbcap - 2) nb[nn++] = src[j]; j++; }
         if (src[j] == '.' && (isdigit((unsigned char)src[j + 1]) || (!is_id_start((unsigned char)src[j + 1]) && src[j + 1] != '.'))) {
           isfl = 1; nb[nn++] = '.'; j++;
-          while (isdigit((unsigned char)src[j]) || src[j] == '_') { if (src[j] != '_' && nn < 120) nb[nn++] = src[j]; j++; }
+          while (isdigit((unsigned char)src[j]) || src[j] == '_') { if (src[j] != '_' && nn < nbcap - 2) nb[nn++] = src[j]; j++; }
         }
         if ((src[j] == 'e' || src[j] == 'E') && (isdigit((unsigned char)src[j + 1]) || ((src[j + 1] == '+' || src[j + 1] == '-') && isdigit((unsigned char)src[j + 2])))) {
           isfl = 1; nb[nn++] = 'e'; j++;
           if (src[j] == '+' || src[j] == '-') nb[nn++] = src[j++];
-          while (isdigit((unsigned char)src[j])) { if (nn < 120) nb[nn++] = src[j]; j++; }
+          while (isdigit((unsigned char)src[j])) { if (nn < nbcap - 2) nb[nn++] = src[j]; j++; }
         }
         nb[nn] = 0;
         if (isfl) { t.k = TK_FLOAT; t.d = strtod(nb, NULL); }
         else {
           errno = 0; char *end; long long v = strtoll(nb, &end, 10);
-          if (errno) lex_error(file, line, "integer literal too large");
-          t.i = v;
+          if (errno) { t.text = xstrdup(nb); t.len = nn; t.raw = 10; t.i = 0; }   /* big literal */
+          else t.i = v;
         }
       }
+      free(nb);
       if (is_id_start((unsigned char)src[j])) lex_error(file, line, "invalid number literal");
       tv_push(&tv, t); i = j; continue;
     }

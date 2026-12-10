@@ -21,7 +21,7 @@
 #include <setjmp.h>
 #include <ctype.h>
 
-#define CPY_VERSION "1.11.0"
+#define CPY_VERSION "1.13.0"
 #define MAX_PARAMS 32
 #define MAX_DEPTH 1000
 #define MAX_KW 16
@@ -61,6 +61,9 @@ typedef struct DEntry { Value key, val; uint32_t hash; } DEntry;
 enum { DK_PLAIN = 0, DK_SET, DK_FROZEN, DK_DEFAULT, DK_COUNTER, DK_ORDERED };
 typedef struct Dict { Obj h; DEntry *e; int n, cap, live; int *idx; int icap; uint8_t kind; Value factory; } Dict;
 typedef struct Range { Obj h; int64_t start, stop, step; } Range;
+/* arbitrary-precision int (bigint.c): never fits in int64 -- see the invariant there */
+typedef struct BigInt { Obj h; int sign; int n; uint32_t d[]; } BigInt;
+#define IS_INTV(v) ((v).t == T_INT || (v).t == T_BOOL || (v).t == T_BIGINT)
 
 typedef struct Node Node;
 typedef struct FuncDef FuncDef;
@@ -72,7 +75,7 @@ typedef struct Func { Obj h; FuncDef *def; Env *closure; Value *defaults; struct
 typedef struct Kw { int n; Str **names; Value *vals; } Kw;
 typedef Value (*BuiltinFn)(Value *args, int n, Kw *kw);
 typedef struct Builtin { Obj h; const char *name; BuiltinFn fn; } Builtin;
-typedef struct Class { Obj h; Str *name; struct Class *base; Dict *attrs; struct Class **bases; int nbases; struct Class **mro; int nmro; int has_props; } Class;
+typedef struct Class { Obj h; Str *name; struct Class *base; Dict *attrs; struct Class **bases; int nbases; struct Class **mro; int nmro; int has_props; struct Class *meta; } Class;
 enum { DS_STATIC = 1, DS_CLASS, DS_PROP };
 typedef struct Descr { Obj h; int kind; Value fget, fset, fdel; } Descr;
 typedef struct Inst { Obj h; Class *cls; Dict *attrs; } Inst;
@@ -159,6 +162,10 @@ extern int g_max_depth;
 extern Str *S_init, *S_name, *S_str, *S_repr;
 
 /* value.c */
+void oom_init(void);
+void oom_rearm(void);
+void oom_fail(void);
+extern int g_oom_active;
 void *xmalloc(size_t n);
 void *xrealloc(void *p, size_t n);
 void *xcalloc(size_t a, size_t b);
@@ -189,6 +196,9 @@ Value V_tuple(Value *items, int n);
 Dict *dict_new(void);
 Value *dict_find(Dict *d, Value key);
 Value *dict_find_str(Dict *d, Str *s);
+Value *dict_find_h(Dict *d, Value key, uint32_t h);
+void dict_set_h(Dict *d, Value key, Value val, uint32_t h);
+void dict_reserve(Dict *d, int n);
 Value *dict_find_cstr(Dict *d, const char *s);
 void dict_set(Dict *d, Value key, Value val);
 void dict_set_str(Dict *d, Str *s, Value val);
@@ -224,9 +234,14 @@ Value eval(Node *n, Env *env);
 int exec_block(Node **v, int n, Env *env);
 Value call_value(Value f, Value *args, int n, Kw *kw);
 int call_dunder(Value self, const char *name, Value *args, int n, Value *out);
+int meta_dunder(Value cls, const char *name, Value *args, int n, Value *out);
+void class_post_create(Class *c);
+Value instantiate_nometa(Class *cls, Value *args, int n, Kw *kw);
+extern Class *C_typebase, *C_object;
 void throw_error(const char *cls, const char *fmt, ...) __attribute__((noreturn, format(printf, 2, 3)));
 void throw_value(Value exc) __attribute__((noreturn));
 void throw_keyerror(Value key) __attribute__((noreturn));
+void throw_errno(int e, const char *fn, const char *fn2) __attribute__((noreturn));
 Value get_attr(Value obj, Str *name);
 void set_attr(Value obj, Str *name, Value v);
 int is_instance_of(Value obj, Class *cls);
@@ -267,10 +282,26 @@ Value new_set_from_iter(Value seq, int kind);
 Value new_set(int kind);
 Value default_object_method(Value self, Str *name);
 Value binop(int op, Value a, Value b);
+/* bigint.c */
+Value big_binop(int op, Value a, Value b);      /* a, b: int/bool/bigint; result normalised */
+Value big_neg(Value a); Value big_abs(Value a); Value big_inv(Value a);
+int big_cmp(Value a, Value b);                  /* three-way, int-like operands */
+int big_eq_float(Value big, double d);
+uint32_t big_hash(Value v);
+double big_to_double(Value v);                  /* OverflowError if too large */
+Value big_from_double(double d);
+Value big_from_u64(uint64_t u, int neg);
+Value big_from_str(const char *s, int len, int base);   /* V_undef on bad text */
+void big_to_buf(Buf *out, Value v, int base, int upper);
+void big_repr(Buf *b, Value v);
+int64_t big_bit_length(Value v);
+int big_sign(Value v);
+void big_divmod(Value a, Value b, Value *q, Value *r);
+Value big_powmod(Value a, Value b, Value m);
 
-/* ---- traceback support for AOT-compiled code (selfhost/codegen.cpy) ----
+/* ---- traceback support for AOT-compiled code (selfhost/codegen.cpi) ----
  * AOT-generated C functions push/pop a Frame around their own body (see
- * gen_function in codegen.cpy) so an uncaught exception gets a real
+ * gen_function in codegen.cpi) so an uncaught exception gets a real
  * "File X, line N, in func" traceback instead of just a bare class+message.
  * Popping on every `return` without rewriting codegen's control flow into a
  * single-exit form: declare the Frame with
@@ -283,12 +314,12 @@ Value binop(int op, Value a, Value b);
  * for the tree-walking interpreter's own main().) */
 void cpy_frame_pop(Frame *f);
 
-/* ---- unboxed numeric primitives for AOT codegen (selfhost/codegen.cpy) ----
+/* ---- unboxed numeric primitives for AOT codegen (selfhost/codegen.cpi) ----
  * Each mirrors the corresponding branch of binop() exactly (same overflow /
  * zero-division checks, same error messages), just operating on raw
  * int64_t/double instead of a boxed Value. Used by the AOT compiler's
  * "fast" (unboxed) function variants so generated C doesn't need to
- * reproduce this logic inline. See selfhost/codegen.cpy for the codegen
+ * reproduce this logic inline. See selfhost/codegen.cpi for the codegen
  * side; these are the only new runtime entry points it needs. */
 int64_t cpy_add_i(int64_t a, int64_t b);
 int64_t cpy_sub_i(int64_t a, int64_t b);
@@ -346,6 +377,8 @@ Str *need_str(Value v, const char *ctx);
 int try_get_attr(Value o, Str *name, Value *out);
 Value make_file(FILE *fp);
 void methods_init(void);
+void evalx_init(void);
+void utf8_put(Buf *b, unsigned cp);
 void reg_builtin(const char *name, BuiltinFn fn);
 Value new_builtin(const char *name, BuiltinFn fn);
 
