@@ -16,6 +16,13 @@ CFLAGS += -DCPY_HAVE_OPENSSL
 LDLIBS += -lssl -lcrypto
 endif
 
+# zlib (module `zlib`, gzip) -- auto-detected like OpenSSL.
+HAVE_ZLIB := $(shell mkdir -p build 2>/dev/null; printf '#include <zlib.h>\nint main(void){return (int)crc32(0,0,0);}\n' > build/.z_check.c 2>/dev/null; $(CC) build/.z_check.c -lz -o build/.z_check 2>/dev/null && echo 1 || echo 0)
+ifeq ($(HAVE_ZLIB),1)
+CFLAGS += -DCPY_HAVE_ZLIB
+LDLIBS += -lz
+endif
+
 # Generators (src/gen.c) use ucontext.h userspace coroutines when available
 # -- a real stack switch in userspace instead of an OS thread + semaphore
 # pair per generator, which is what makes generator-heavy code fast. Present

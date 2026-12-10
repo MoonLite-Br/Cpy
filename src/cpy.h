@@ -272,6 +272,7 @@ Value net_module(void);
 Value builtin_method_socket(Value obj, Str *name);
 void net_free(Obj *o);
 Value ssl_module(void);
+Value native_module(void);
 void sslsock_free(Obj *o);
 Value builtin_method_sslsock(Value obj, Str *name);
 int sock_get_fd(Value v);

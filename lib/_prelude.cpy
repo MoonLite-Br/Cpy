@@ -771,3 +771,4 @@ def _m_attr(x, cls, i):
 for _n, _f in (('_m_seq', _m_seq), ('_m_map', _m_map), ('_m_rest', _m_rest), ('_m_has', _m_has),
                ('_m_get', _m_get), ('_m_has_pos', _m_has_pos), ('_m_attr', _m_attr)):
     _regbuiltin(_n, _f)
+_regbuiltin('_mk_bytes', _mk_bytes)
