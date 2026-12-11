@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.13.7
+
+### Release
+- Version bump for a clean, full CI artifact set (Linux x86_64 / arm64, Termux aarch64, `.deb` amd64 / arm64).
+- README + packaging docs updated for GitHub Releases assets and TUR (`pkg install cpy-lang`).
+- Continues 1.13.1 fixes: **aotc** links `-lz` when zlib is enabled; shell scripts stay executable in git.
+
+### Notes
+- Source extension remains **.cpi** (`.cpy` still accepted). Binary name remains `cpy`.
+- Termux User Repository package name is **`cpy-lang`** (avoids name clash); binary is still `cpy`.
+
 ## 1.13.1
 
 ### Fixes

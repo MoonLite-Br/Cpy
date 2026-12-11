@@ -9,7 +9,7 @@
 
 <p align="center">
   <a href="https://github.com/MoonLite-Br/Cpy/actions"><img src="https://img.shields.io/github/actions/workflow/status/MoonLite-Br/Cpy/build.yml?style=flat-square&label=CI" alt="CI"/></a>
-  <img src="https://img.shields.io/badge/version-1.13.1-4B8BBE?style=flat-square" alt="version"/>
+  <img src="https://img.shields.io/badge/version-1.13.7-4B8BBE?style=flat-square" alt="version"/>
   <img src="https://img.shields.io/badge/license-MIT-7BC4A0?style=flat-square" alt="license"/>
   <img src="https://img.shields.io/badge/language-C-555555?style=flat-square" alt="language"/>
   <img src="https://img.shields.io/badge/platform-Linux%20%7C%20Termux%20%7C%20macOS-5B9FD4?style=flat-square" alt="platform"/>
@@ -52,6 +52,41 @@ cpy script.cpi          # run a file (.cpi or .py)
 cpy -c 'print(1 + 2)'
 cpy --version
 ```
+
+### Prebuilt binaries & packages (GitHub Releases)
+
+From [Releases](https://github.com/MoonLite-Br/Cpy/releases/tag/v1.13.7):
+
+| Asset | Platform |
+|-------|----------|
+| `cpy-linux-x86_64.bin` | Linux x86_64 |
+| `cpy-linux-arm64.bin` | Linux aarch64 |
+| `cpy-termux-arm64.bin` | Termux Android aarch64 (NDK) |
+| `cpy_1.13.7-1_amd64.deb` | Debian/Ubuntu amd64 |
+| `cpy_1.13.7-1_arm64.deb` | Debian/Ubuntu arm64 |
+
+```bash
+# Termux (recommended binary)
+curl -LO https://github.com/MoonLite-Br/Cpy/releases/download/v1.13.7/cpy-termux-arm64.bin
+chmod 700 cpy-termux-arm64.bin
+mv cpy-termux-arm64.bin $PREFIX/bin/cpy
+cpy --version
+
+# Debian/Ubuntu
+curl -LO https://github.com/MoonLite-Br/Cpy/releases/download/v1.13.7/cpy_1.13.7-1_amd64.deb
+sudo dpkg -i cpy_1.13.7-1_amd64.deb
+```
+
+### Termux: `pkg install cpy-lang` (TUR)
+
+Package name is **`cpy-lang`** (binary remains `cpy`) via the [Termux User Repository](https://github.com/termux-user-repository/tur). After TUR is configured:
+
+```bash
+pkg install cpy-lang
+cpy --version
+```
+
+See [packaging/README.md](packaging/README.md) and [TUR PR #3228](https://github.com/termux-user-repository/tur/pull/3228).
 
 ## Example
 
@@ -101,36 +136,29 @@ More samples in [`examples/`](examples/): algorithms, classes, word count, fib.
 - f-strings (including `f"{x=}"`), walrus `:=`, star-unpacking  
 - `with` (multiple managers), `try` / `except` / `else` / `finally`  
 - Packages and relative imports  
-- `async` / `await` with a cooperative `asyncio`-style event loop  
+- `async` / `await` with a cooperative asyncio-style event loop  
 
 **Types**
 - `int` (arbitrary precision) · `float` · `str` (UTF-8) · `bool`  
 - `list` · `tuple` · `dict` · `set` · `frozenset` · `range`  
 
 **Batteries (in-binary)**  
-`math` · `random` · `time` · `sys` · `os` / `os.path` · `collections` · `itertools` · `functools` · `operator` · `heapq` · `bisect` · `string` · `json` · `socket` · `urllib` · `ssl` (when OpenSSL is present) · `asyncio`
+`math` · `random` · `time` · `sys` · `os` / `os.path` · `pathlib` · `collections` · `itertools` · `functools` · `operator` · `heapq` · `bisect` · `string` · `json` · `re` · `hashlib` · `hmac` · `zlib` · `gzip` · `tarfile` · `zipfile` · `subprocess` · `shutil` · `socket` · `urllib` · `ssl` (when OpenSSL is present) · `asyncio`
 
 **Extras**
 - REPL with multi-line blocks and persistent state  
 - Tracebacks with file / line / function  
 - `read("file")` / `write("file", text)` conveniences  
 - Optional AOT path under [`selfhost/`](selfhost/) (compile numeric cpy → native via generated C)  
-- Benchmarks in [`bench/`](bench/)
+- Benchmarks in [`bench/`](bench/)  
 
-## What's new in 1.13.1
+## What's new in 1.13.7
 
-- **Arbitrary-precision `int`** (no more `OverflowError` at 2**63), CPython-identical results.
-- **`MemoryError`** is catchable; length/size overflows fixed; number literals of any length.
-- Exact CPython `float` repr and 3.12-accurate `sum()`; negative `%x`/`format` fixed.
-- Faster: `sorted`/`sort` (3-5x), tuple unpack/swap (3-6x), `enumerate`/`zip` (2-3x), string case/`sum`/set ops.
-- New `math.lcm/comb/perm`. Full list: [`CHANGELOG.md`](CHANGELOG.md).
+- Clean release tag with full CI artifact matrix (Linux x86_64/arm64, Termux aarch64, `.deb` amd64/arm64).  
+- Docs for TUR package **`cpy-lang`** (`pkg install cpy-lang`).  
+- Includes 1.13.1 fixes: **aotc** links `-lz`; scripts executable in git.  
 
-## What's new in 1.11.0
-
-- Inline **method-dispatch cache** on attribute nodes (hot `obj.method(...)` paths)  
-- Restored / expanded **`lib/`** modules and `tools/gen_stdlib.sh`  
-- Full **`docs/`**: [language](docs/language.md), [builtins](docs/builtins.md), [internals](docs/internals.md), [vm](docs/vm.md)  
-- **`bench/`** suite and tighter test coverage (parser, AOT, VM fuzz)
+Full list: [CHANGELOG.md](CHANGELOG.md).
 
 ## Install options
 
@@ -146,15 +174,15 @@ make test               # full test suite
 
 ```bash
 # build package
-./scripts/build-deb.sh 1.13.1
+./scripts/build-deb.sh 1.13.7
 
 # install
-sudo dpkg -i build/cpy_1.13.1-1_*.deb    # Debian/Ubuntu
+sudo dpkg -i build/cpy_1.13.7-1_*.deb    # Debian/Ubuntu
 # Termux:
-dpkg -i build/cpy_1.13.1-1_*.deb
+dpkg -i build/cpy_1.13.7-1_*.deb
 ```
 
-Tagged releases (`git tag v1.13.1 && git push --tags`) publish `.deb` and binaries via GitHub Actions. See [`packaging/README.md`](packaging/README.md) for APT repo / official `pkg install` paths.
+Tagged releases (`git tag v1.13.7 && git push --tags`) publish `.deb` and binaries via GitHub Actions. See [`packaging/README.md`](packaging/README.md).
 
 HTTPS: if OpenSSL headers/libs are installed, `make` enables them automatically. Without them, cpy still builds; `http://` works, `https://` reports a clear error.
 
@@ -197,8 +225,8 @@ tests/            conformance + VM + net + async suites
 bench/            microbenchmarks
 selfhost/         cpy-in-cpy interpreter + AOT compiler sketch
 tools/            gen_stdlib.sh
-assets/           logos / diagrams
-.github/          CI (Linux x86_64, sanitizers)
+assets/           logos / diagrams (banner.svg, logo.svg, architecture.svg)
+.github/          CI (Linux x86_64/arm64, Termux NDK, .deb packaging)
 ```
 
 ## Tests
