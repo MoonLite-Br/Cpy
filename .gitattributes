@@ -1,0 +1,5 @@
+# .cpy is COBOL in upstream Linguist; map to Python until a Cpy language is accepted.
+*.cpy linguist-language=Python
+*.cpi linguist-language=Python
+*.sh  linguist-language=Shell
+src/stdlib_data.c linguist-generated=true
