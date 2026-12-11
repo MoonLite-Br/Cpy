@@ -1230,6 +1230,7 @@ Value builtin_module(const char *name) {
   if (!strcmp(name, "_socket")) return net_module();
   if (!strcmp(name, "_ssl")) return ssl_module();
   if (!strcmp(name, "_native")) return native_module();
+  if (!strcmp(name, "_re")) return re_module();
   if (!strcmp(name, "os")) {
     Value md = make_mod("os");
     mod_fn(md, "getenv", os_getenv); mod_fn(md, "getcwd", os_getcwd); mod_fn(md, "remove", os_remove); mod_fn(md, "unlink", os_remove);
