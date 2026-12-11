@@ -217,6 +217,6 @@ Multiple context managers and any object with `__enter__`/`__exit__` are support
 
 ## Not supported
 
-Complex numbers, `__slots__` enforcement, `__del__`, metaclasses beyond the 3-argument `type(...)` form, multi-line `with (a, b):` parenthesised form, exception groups / `except*`.
+Bytes/bytearray, complex numbers, `match`/`async`/`await`, `__slots__`, `__del__`, metaclasses beyond the 3-argument `type(...)` form, `str.encode`, multi-line `with (a, b):` parenthesised form, exception groups / `except*`.
 
 Case conversion (`upper`, `lower`, `title`, …) and `isalpha` know Latin (including Vietnamese), Greek and Cyrillic letters; other scripts are left unchanged.

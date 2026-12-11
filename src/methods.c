@@ -775,6 +775,33 @@ static Value m_isnan(ARGS) { UNUSED; chk("isnan", n, 1, 1); return V_bool(isnan(
 static Value m_isinf(ARGS) { UNUSED; chk("isinf", n, 1, 1); return V_bool(isinf(need_num(a[0], "isinf()"))); }
 static Value m_radians(ARGS) { UNUSED; chk("radians", n, 1, 1); return V_float(need_num(a[0], "radians()") * M_PI / 180.0); }
 static Value m_degrees(ARGS) { UNUSED; chk("degrees", n, 1, 1); return V_float(need_num(a[0], "degrees()") * 180.0 / M_PI); }
+#define M1(NM, EXPR) static Value mx_##NM(ARGS) { UNUSED; chk(#NM, n, 1, 1); double x = need_num(a[0], #NM "()"); return V_float(EXPR); }
+M1(asinh, asinh(x)) M1(acosh, (x < 1 ? (throw_error("ValueError", "math domain error"), 0.0) : acosh(x)))
+M1(atanh, (fabs(x) >= 1 ? (throw_error("ValueError", "math domain error"), 0.0) : atanh(x)))
+M1(expm1, expm1(x)) M1(cbrt, cbrt(x)) M1(exp2, exp2(x)) M1(erf, erf(x)) M1(erfc, erfc(x))
+M1(log1p, (x <= -1 ? (throw_error("ValueError", "math domain error"), 0.0) : log1p(x)))
+M1(gamma, (x == floor(x) && x <= 0 ? (throw_error("ValueError", "math domain error"), 0.0) : tgamma(x)))
+M1(lgamma, (x == floor(x) && x <= 0 ? INFINITY : lgamma(x)))
+M1(ulp, (isnan(x) ? x : isinf(x) ? INFINITY : nextafter(fabs(x), INFINITY) - fabs(x)))
+static Value mx_isfinite(ARGS) { UNUSED; chk("isfinite", n, 1, 1); return V_bool(isfinite(need_num(a[0], "isfinite()"))); }
+static Value mx_copysign(ARGS) { UNUSED; chk("copysign", n, 2, 2); return V_float(copysign(need_num(a[0], "copysign()"), need_num(a[1], "copysign()"))); }
+static Value mx_nextafter(ARGS) { UNUSED; chk("nextafter", n, 2, 2); return V_float(nextafter(need_num(a[0], "nextafter()"), need_num(a[1], "nextafter()"))); }
+static Value mx_remainder(ARGS) { UNUSED; chk("remainder", n, 2, 2); return V_float(remainder(need_num(a[0], "remainder()"), need_num(a[1], "remainder()"))); }
+static Value mx_ldexp(ARGS) { UNUSED; chk("ldexp", n, 2, 2); return V_float(ldexp(need_num(a[0], "ldexp()"), (int)need_num(a[1], "ldexp()"))); }
+static Value mx_frexp(ARGS) { UNUSED; chk("frexp", n, 1, 1); int e = 0; double m = frexp(need_num(a[0], "frexp()"), &e); Value t[2] = {V_float(m), V_int(e)}; return V_tuple(t, 2); }
+static Value mx_modf(ARGS) { UNUSED; chk("modf", n, 1, 1); double ip; double f = modf(need_num(a[0], "modf()"), &ip); Value t[2] = {V_float(f), V_float(ip)}; return V_tuple(t, 2); }
+static Value mx_isclose(ARGS) {
+  UNUSED; chk("isclose", n, 2, 4);
+  double x = need_num(a[0], "isclose()"), y = need_num(a[1], "isclose()");
+  double rt = 1e-9, at = 0.0; Value *p;
+  if (n >= 3) rt = need_num(a[2], "isclose()"); else if ((p = kwget(kw, "rel_tol"))) rt = need_num(*p, "isclose()");
+  if (n >= 4) at = need_num(a[3], "isclose()"); else if ((p = kwget(kw, "abs_tol"))) at = need_num(*p, "isclose()");
+  if (rt < 0 || at < 0) throw_error("ValueError", "tolerances must be non-negative");
+  if (x == y) return V_bool(1);
+  if (isinf(x) || isinf(y)) return V_bool(0);
+  double d = fabs(x - y);
+  return V_bool((d <= fabs(rt * y) || d <= fabs(rt * x)) || d <= at);
+}
 static void need_intv(Value v, const char *ctx) {
   if (!IS_INTV(v)) throw_error("TypeError", "'%s' object cannot be interpreted as an integer", type_name(v));
   (void)ctx;
@@ -1150,8 +1177,8 @@ static Value os_remove(ARGS) {
 }
 
 Value builtin_module(const char *name) {
-  if (!strcmp(name, "math")) {
-    Value m = make_mod("math");
+  if (!strcmp(name, "_math")) {
+    Value m = make_mod("_math");
     mod_fn(m, "sqrt", m_sqrt); mod_fn(m, "sin", m_sin); mod_fn(m, "cos", m_cos); mod_fn(m, "tan", m_tan);
     mod_fn(m, "asin", m_asin); mod_fn(m, "acos", m_acos); mod_fn(m, "atan", m_atan); mod_fn(m, "atan2", m_atan2);
     mod_fn(m, "exp", m_exp); mod_fn(m, "log", m_log); mod_fn(m, "log2", m_log2); mod_fn(m, "log10", m_log10);
@@ -1160,6 +1187,12 @@ Value builtin_module(const char *name) {
     mod_fn(m, "isnan", m_isnan); mod_fn(m, "isinf", m_isinf); mod_fn(m, "radians", m_radians); mod_fn(m, "degrees", m_degrees);
     mod_fn(m, "gcd", m_gcd); mod_fn(m, "factorial", m_factorial); mod_fn(m, "isqrt", m_isqrt);
     mod_fn(m, "lcm", m_lcm); mod_fn(m, "comb", m_comb); mod_fn(m, "perm", m_perm);
+    mod_fn(m, "asinh", mx_asinh); mod_fn(m, "acosh", mx_acosh); mod_fn(m, "atanh", mx_atanh); mod_fn(m, "expm1", mx_expm1);
+    mod_fn(m, "cbrt", mx_cbrt); mod_fn(m, "exp2", mx_exp2); mod_fn(m, "erf", mx_erf); mod_fn(m, "erfc", mx_erfc);
+    mod_fn(m, "log1p", mx_log1p); mod_fn(m, "gamma", mx_gamma); mod_fn(m, "lgamma", mx_lgamma); mod_fn(m, "ulp", mx_ulp);
+    mod_fn(m, "isfinite", mx_isfinite); mod_fn(m, "copysign", mx_copysign); mod_fn(m, "nextafter", mx_nextafter);
+    mod_fn(m, "remainder", mx_remainder); mod_fn(m, "ldexp", mx_ldexp); mod_fn(m, "frexp", mx_frexp); mod_fn(m, "modf", mx_modf);
+    mod_fn(m, "isclose", mx_isclose);
     mod_fn(m, "sinh", m_sinh); mod_fn(m, "cosh", m_cosh); mod_fn(m, "tanh", m_tanh);
     mod_val(m, "pi", V_float(M_PI)); mod_val(m, "e", V_float(M_E));
     mod_val(m, "inf", V_float(INFINITY)); mod_val(m, "nan", V_float(NAN)); mod_val(m, "tau", V_float(2 * M_PI));
@@ -1196,6 +1229,8 @@ Value builtin_module(const char *name) {
   if (!strcmp(name, "_itertools")) return iter_module();
   if (!strcmp(name, "_socket")) return net_module();
   if (!strcmp(name, "_ssl")) return ssl_module();
+  if (!strcmp(name, "_native")) return native_module();
+  if (!strcmp(name, "_re")) return re_module();
   if (!strcmp(name, "os")) {
     Value md = make_mod("os");
     mod_fn(md, "getenv", os_getenv); mod_fn(md, "getcwd", os_getcwd); mod_fn(md, "remove", os_remove); mod_fn(md, "unlink", os_remove);

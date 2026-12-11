@@ -60,14 +60,14 @@ def gen(seed):
     return '\n'.join(lines)+'\n'
 bad=0; n=int(sys.argv[1]); s0=int(sys.argv[2]) if len(sys.argv)>2 else 0
 for seed in range(s0, s0+n):
-    src=gen(seed); open('/tmp/cpy_vm_fuzz.cpi','w').write(src)
+    src=gen(seed); open('/tmp/cpy_vm_fuzz.cpy','w').write(src)
     try:
-        a=subprocess.run([BIN,'--no-vm','/tmp/cpy_vm_fuzz.cpi'],capture_output=True,text=True,timeout=20)
-        b=subprocess.run([BIN,'/tmp/cpy_vm_fuzz.cpi'],capture_output=True,text=True,timeout=20)
+        a=subprocess.run([BIN,'--no-vm','/tmp/cpy_vm_fuzz.cpy'],capture_output=True,text=True,timeout=20)
+        b=subprocess.run([BIN,'/tmp/cpy_vm_fuzz.cpy'],capture_output=True,text=True,timeout=20)
     except subprocess.TimeoutExpired:
         print('timeout seed',seed); continue
     if (a.stdout,a.stderr,a.returncode)!=(b.stdout,b.stderr,b.returncode):
-        bad+=1; open('/tmp/cpy_vm_bad_%d.cpi'%seed,'w').write(src)
+        bad+=1; open('/tmp/cpy_vm_bad_%d.cpy'%seed,'w').write(src)
         print('MISMATCH seed',seed); print(' tw:',(a.stdout+a.stderr)[:200]); print(' vm:',(b.stdout+b.stderr)[:200])
         if bad>=3: break
 print('done, mismatches:',bad)

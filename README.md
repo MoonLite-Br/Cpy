@@ -108,7 +108,7 @@ More samples in [`examples/`](examples/): algorithms, classes, word count, fib.
 - `list` · `tuple` · `dict` · `set` · `frozenset` · `range`  
 
 **Batteries (in-binary)**  
-`math` · `random` · `time` · `sys` · `os` / `os.path` · `collections` · `itertools` · `functools` · `operator` · `heapq` · `bisect` · `string` · `json` · `socket` · `urllib` · `ssl` (when OpenSSL is present) · `asyncio` · and the modules added in 1.13.0 (see below)
+`math` · `random` · `time` · `sys` · `os` / `os.path` · `collections` · `itertools` · `functools` · `operator` · `heapq` · `bisect` · `string` · `json` · `socket` · `urllib` · `ssl` (when OpenSSL is present) · `asyncio`
 
 **Extras**
 - REPL with multi-line blocks and persistent state  
@@ -118,14 +118,6 @@ More samples in [`examples/`](examples/): algorithms, classes, word count, fib.
 - Benchmarks in [`bench/`](bench/)
 
 ## What's new in 1.13.0
-
-- **Source files now use the `.cpi` extension** (previously `.cpy`). The interpreter, `lib/`, `selfhost/`, tests, examples, docs and tooling all use `.cpi`; the language and the `cpy` command keep their names. `.py` files still run too. Migrate with: `for f in *.cpy; do mv "$f" "${f%.cpy}.cpi"; done`
-- **`match` / `case`** statements and **`bytes` literals** (`b"..."`), plus octal/hex string escapes, nested format specs in f-strings, tuple subscripts and variable annotations.
-- **Many more stdlib modules**, all in-binary: `abc` · `argparse` · `builtins` · `calendar` · `csv` · `dataclasses` · `datetime` · `difflib` · `enum` · `errno` · `fnmatch` · `fractions` · `gc` · `glob` · `logging` · `numbers` · `platform` · `pprint` · `queue` · `shlex` · `statistics` · `textwrap` · `threading` · `traceback` · `types` · `typing` · `unittest` · `urllib.parse` · `uuid` · `warnings` · `weakref`.
-- CPython-style `TypeError` text for `str + int`.
-- Multi-architecture `.deb` packaging (`amd64`, `arm64`, `armhf`, `i386`) via `scripts/build-deb.sh` and the `package` workflow.
-
-## What's new in 1.12.0
 
 - **Arbitrary-precision `int`** (no more `OverflowError` at 2**63), CPython-identical results.
 - **`MemoryError`** is catchable; length/size overflows fixed; number literals of any length.
@@ -153,13 +145,8 @@ make test               # full test suite
 ### Debian / Ubuntu / Termux package (`.deb`)
 
 ```bash
-# build package for this machine
+# build package
 ./scripts/build-deb.sh 1.13.0
-
-# cross-build for another architecture (needs the matching cross compiler)
-DEB_ARCH=arm64  CC=aarch64-linux-gnu-gcc    ./scripts/build-deb.sh 1.13.0
-DEB_ARCH=armhf  CC=arm-linux-gnueabihf-gcc  ./scripts/build-deb.sh 1.13.0
-DEB_ARCH=i386   CC=i686-linux-gnu-gcc       ./scripts/build-deb.sh 1.13.0
 
 # install
 sudo dpkg -i build/cpy_1.13.0-1_*.deb    # Debian/Ubuntu
@@ -191,9 +178,9 @@ Module search path: CPY_PATH=dir1:dir2
 | Area | cpy behavior |
 |------|----------------|
 | `int` | arbitrary precision: int64 fast path, transparently promoted to a big int on overflow (`range()`, indexing and `chr()` still need machine-sized ints → `OverflowError`/`IndexError`). The AOT unboxed tier stays int64-only and raises `OverflowError` |
-| Bytes | `bytes` / `bytearray` and `str.encode` supported |
+| Bytes | no `bytes` / `bytearray` |
 | Numbers | no `complex` |
-| Syntax | `match` / `case` supported |
+| Syntax | no `match` / `case` |
 | Objects | no `__slots__`; metaclasses limited to 3-arg `type(...)` |
 | Concurrency | cooperative `async` only (no OS threads for user code) |
 

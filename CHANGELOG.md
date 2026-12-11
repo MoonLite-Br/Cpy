@@ -1,26 +1,5 @@
 # Changelog
 
-## 1.13.0
-
-### Breaking
-- **Source file extension is now `.cpi`** (was `.cpy`). Module lookup (`import x` -> `x.cpi`, then `x.py`), the bundled
-  `lib/` and `selfhost/` sources, `tools/gen_stdlib.sh`, test runners, docs and CI all use `.cpi`. The `cpy` binary and
-  the language name are unchanged. Rename existing scripts with `for f in *.cpy; do mv "$f" "${f%.cpy}.cpi"; done`.
-
-### Language / runtime
-- `match` / `case` statements; `bytes` literals (`b"..."`); octal and hex string escapes produce the right code points.
-- Nested replacement fields in f-string format specs (`f"{x:{w}.{p}f}"`); tuple subscripts (`a[1, 2]`); variable annotations keep their annotation.
-- `str + int` raises CPython's message (`can only concatenate str (not "int") to str`).
-
-### Standard library (new, pure-cpi, baked into the binary)
-`abc`, `argparse`, `builtins`, `calendar`, `csv`, `dataclasses`, `datetime`, `difflib`, `enum`, `errno`, `fnmatch`,
-`fractions`, `gc`, `glob`, `logging`, `numbers`, `platform`, `pprint`, `queue`, `shlex`, `statistics`, `textwrap`,
-`threading`, `traceback`, `types`, `typing`, `unittest`, `urllib.parse`, `uuid`, `warnings`, `weakref`.
-
-### Packaging
-- `scripts/build-deb.sh` can cross-build (`DEB_ARCH` + `CC`) for `amd64`, `arm64`, `armhf` and `i386`; the `package`
-  workflow builds all four.
-
 ## 1.12.0
 
 ### Language / runtime

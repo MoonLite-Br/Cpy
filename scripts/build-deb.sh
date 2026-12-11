@@ -1,48 +1,14 @@
 #!/bin/sh
-# Build a .deb for cpy (Debian / Ubuntu). From the repo root:
-#
-#   ./scripts/build-deb.sh [version]                 # native build
-#
-# Cross-build for another architecture (needs the matching cross compiler):
-#
-#   DEB_ARCH=arm64 CC=aarch64-linux-gnu-gcc   ./scripts/build-deb.sh 1.13.0
-#   DEB_ARCH=armhf CC=arm-linux-gnueabihf-gcc ./scripts/build-deb.sh 1.13.0
-#   DEB_ARCH=i386  CC=i686-linux-gnu-gcc      ./scripts/build-deb.sh 1.13.0
-#
-# HTTPS needs OpenSSL dev headers for the *target* arch; without them the
-# build still works, just without https:// (the package then has no libssl dep).
+# Build a .deb for cpy (Debian/Ubuntu/Termux). From repo root:
+#   ./scripts/build-deb.sh [version]
 set -e
 cd "$(dirname "$0")/.."
-VER="${1:-1.13.0}"
+VER="${1:-1.11.0}"
 TMP="${TMPDIR:-/tmp}/cpy-deb-$$"
-CC="${CC:-cc}"
-
-# Debian architecture name
-ARCH="${DEB_ARCH:-}"
-if [ -z "$ARCH" ]; then
-  ARCH=$(dpkg --print-architecture 2>/dev/null || uname -m)
-fi
-case "$ARCH" in
-  x86_64)          ARCH=amd64 ;;
-  aarch64)         ARCH=arm64 ;;
-  armv7l|armv8l|arm) ARCH=armhf ;;
-  i686|i586|x86)   ARCH=i386 ;;
-esac
-case "$ARCH" in
-  amd64|arm64|armhf|i386) ;;
-  *) echo "unsupported DEB_ARCH: $ARCH (use amd64, arm64, armhf or i386)" >&2; exit 2 ;;
-esac
 
 make clean 2>/dev/null || true
-make CC="$CC"
+make
 test -x bin/cpy
-
-# strip with the matching toolchain when we can find it
-STRIP_BIN=$(printf '%s' "$CC" | sed -n 's/gcc$/strip/p; s/clang$/strip/p')
-[ -n "$STRIP_BIN" ] || STRIP_BIN=strip
-if [ -z "$DEB_ARCH" ] || [ -n "$(printf '%s' "$CC" | sed -n 's/gcc$/&/p')" ]; then
-  if command -v "$STRIP_BIN" >/dev/null 2>&1; then "$STRIP_BIN" bin/cpy || true; fi
-fi
 
 rm -rf "$TMP"
 mkdir -p "$TMP/DEBIAN" "$TMP/usr/bin" "$TMP/usr/share/cpy/selfhost" "$TMP/usr/share/doc/cpy"
@@ -57,11 +23,12 @@ printf 'cpy (%s-1) unstable; urgency=medium\n\n  * Package upstream %s\n\n -- mo
   "$VER" "$VER" "$(date -R)" > "$TMP/usr/share/doc/cpy/changelog.Debian"
 gzip -9nf "$TMP/usr/share/doc/cpy/changelog.Debian"
 
+ARCH=$(dpkg --print-architecture 2>/dev/null || uname -m)
+case "$ARCH" in x86_64) ARCH=amd64 ;; aarch64) ARCH=arm64 ;; esac
 SIZE=$(du -sk "$TMP" | cut -f1)
 
 DEPS="libc6"
-# readelf works on any target architecture (ldd does not)
-if readelf -d bin/cpy 2>/dev/null | grep -q 'NEEDED.*libssl'; then
+if ldd bin/cpy 2>/dev/null | grep -q libssl; then
   DEPS="$DEPS, libssl3 | libssl1.1"
 fi
 
@@ -76,8 +43,8 @@ Depends: $DEPS
 Installed-Size: $SIZE
 Homepage: https://github.com/MoonLite-Br/Cpy
 Description: Python-syntax interpreter written in portable C
- cpy runs Python-like programs (.cpi files) through a from-scratch
- interpreter in C. One binary, optional HTTPS via OpenSSL.
+ cpy runs Python-like programs through a from-scratch interpreter in C.
+ One binary, optional HTTPS via OpenSSL, Termux-friendly.
 CTL
 
 mkdir -p build
