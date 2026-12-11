@@ -9,7 +9,7 @@
 
 <p align="center">
   <a href="https://github.com/MoonLite-Br/Cpy/actions"><img src="https://img.shields.io/github/actions/workflow/status/MoonLite-Br/Cpy/build.yml?style=flat-square&label=CI" alt="CI"/></a>
-  <img src="https://img.shields.io/badge/version-1.13.0-4B8BBE?style=flat-square" alt="version"/>
+  <img src="https://img.shields.io/badge/version-1.13.1-4B8BBE?style=flat-square" alt="version"/>
   <img src="https://img.shields.io/badge/license-MIT-7BC4A0?style=flat-square" alt="license"/>
   <img src="https://img.shields.io/badge/language-C-555555?style=flat-square" alt="language"/>
   <img src="https://img.shields.io/badge/platform-Linux%20%7C%20Termux%20%7C%20macOS-5B9FD4?style=flat-square" alt="platform"/>
@@ -117,7 +117,7 @@ More samples in [`examples/`](examples/): algorithms, classes, word count, fib.
 - Optional AOT path under [`selfhost/`](selfhost/) (compile numeric cpy → native via generated C)  
 - Benchmarks in [`bench/`](bench/)
 
-## What's new in 1.12.0
+## What's new in 1.13.1
 
 - **Arbitrary-precision `int`** (no more `OverflowError` at 2**63), CPython-identical results.
 - **`MemoryError`** is catchable; length/size overflows fixed; number literals of any length.
@@ -146,15 +146,15 @@ make test               # full test suite
 
 ```bash
 # build package
-./scripts/build-deb.sh 1.12.0
+./scripts/build-deb.sh 1.13.1
 
 # install
-sudo dpkg -i build/cpy_1.12.0-1_*.deb    # Debian/Ubuntu
+sudo dpkg -i build/cpy_1.13.1-1_*.deb    # Debian/Ubuntu
 # Termux:
-dpkg -i build/cpy_1.12.0-1_*.deb
+dpkg -i build/cpy_1.13.1-1_*.deb
 ```
 
-Tagged releases (`git tag v1.12.0 && git push --tags`) publish `.deb` and binaries via GitHub Actions. See [`packaging/README.md`](packaging/README.md) for APT repo / official `pkg install` paths.
+Tagged releases (`git tag v1.13.1 && git push --tags`) publish `.deb` and binaries via GitHub Actions. See [`packaging/README.md`](packaging/README.md) for APT repo / official `pkg install` paths.
 
 HTTPS: if OpenSSL headers/libs are installed, `make` enables them automatically. Without them, cpy still builds; `http://` works, `https://` reports a clear error.
 

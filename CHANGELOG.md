@@ -1,6 +1,17 @@
 # Changelog
 
+## 1.13.1
+
+### Fixes
+- **aotc**: link `-lz` when the runtime was built with zlib (fixes AOT CI `inflateEnd` / `crc32` undefined refs).
+- Shell scripts marked executable in git (`run_tests.sh`, `install.sh`, …).
+
+### Packaging
+- Clean release tag with Linux x86_64, Termux aarch64 binaries and `.deb` amd64/arm64.
+- Source extension remains **.cpi** (`.cpy` still accepted).
+
 ## 1.13.0-dev (M7)
+
 
 ### Packaging / naming
 - Source file extension renamed **.cpy → .cpi** (avoids name collision with other tools).
