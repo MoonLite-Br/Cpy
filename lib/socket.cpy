@@ -15,3 +15,18 @@ def create_connection(address, timeout=None, source_address=None):
         s.settimeout(timeout)
     s.connect((host, port))
     return s
+
+from _osx import gethostname
+
+error = OSError
+timeout = TimeoutError
+
+class gaierror(OSError):
+    pass
+
+class herror(OSError):
+    pass
+
+def getaddrinfo(host, port, family=0, type=0, proto=0, flags=0):
+    ip = gethostbyname(host)
+    return [(AF_INET, SOCK_STREAM, 6, '', (ip, port))]

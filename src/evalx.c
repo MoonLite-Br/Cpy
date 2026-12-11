@@ -226,7 +226,22 @@ static Value bi_l1_to_str(ARGS) {
   raw[m] = 0;
   Value r = V_strn((char *)raw, m); free(raw); return r;
 }
+/* latin-1 str -> str holding the raw bytes verbatim (for sockets); no UTF-8 validation */
+static Value bi_l1_to_raw(ARGS) {
+  UNUSED; chk("_l1_to_raw", n, 1, 1);
+  Str *s = need_str(a[0], "s");
+  unsigned char *raw = xmalloc(s->len + 1); int m = 0;
+  for (int i = 0; i < s->len; ) {
+    unsigned char c = (unsigned char)s->s[i];
+    if (c < 0x80) { raw[m++] = c; i++; }
+    else if ((c & 0xE0) == 0xC0 && i + 1 < s->len) { raw[m++] = (unsigned char)(((c & 0x1F) << 6) | (s->s[i + 1] & 0x3F)); i += 2; }
+    else { raw[m++] = c; i++; }
+  }
+  raw[m] = 0;
+  Value r = V_strn((char *)raw, m); free(raw); return r;
+}
 void evalx_init(void) {
+  reg_builtin("_l1_to_raw", bi_l1_to_raw);
   reg_builtin("_str_to_l1", bi_str_to_l1); reg_builtin("_l1_to_str", bi_l1_to_str);
   reg_builtin("dir", bi_dir); reg_builtin("_regbuiltin", bi_regbuiltin);
   reg_builtin("eval", bi_eval); reg_builtin("exec", bi_exec); reg_builtin("_syntax_check", bi_syntax_check);
