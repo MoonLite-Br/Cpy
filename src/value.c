@@ -846,7 +846,7 @@ int iter_next(Iter *it, Value *out) {
     Buf b; buf_init(&b); int c, any = 0;
     while ((c = fgetc(f->fp)) != EOF) { any = 1; buf_addc(&b, (char)c); if (c == '\n') break; }
     if (!any) { free(b.p); return 0; }
-    *out = buf_to_str(&b); return 1;
+    *out = f->bin ? file_result(f, &b) : buf_to_str(&b); return 1;
   }
   default: return 0;
   }

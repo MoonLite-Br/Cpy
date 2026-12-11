@@ -81,7 +81,8 @@ typedef struct Descr { Obj h; int kind; Value fget, fset, fdel; } Descr;
 typedef struct Inst { Obj h; Class *cls; Dict *attrs; } Inst;
 typedef struct Bound { Obj h; Value self; Value func; } Bound;
 typedef struct Module { Obj h; Str *name; Dict *attrs; } Module;
-typedef struct File { Obj h; FILE *fp; int closed; } File;
+typedef struct File { Obj h; FILE *fp; int closed; int bin; char *name; char *mode; } File;
+Value make_file_ex(FILE *fp, int bin, const char *name, const char *mode);
 typedef struct Sock { Obj h; int fd; int family; int type_; int closed; double timeout; } Sock;
 typedef struct Super { Obj h; Value self; Class *owner; } Super;
 
@@ -274,6 +275,7 @@ void net_free(Obj *o);
 Value ssl_module(void);
 Value native_module(void);
 Value re_module(void);
+Value osx_module(void);
 void sslsock_free(Obj *o);
 Value builtin_method_sslsock(Value obj, Str *name);
 int sock_get_fd(Value v);
@@ -381,6 +383,7 @@ Value make_file(FILE *fp);
 void methods_init(void);
 void evalx_init(void);
 void utf8_put(Buf *b, unsigned cp);
+Value file_result(File *f, Buf *b);
 void reg_builtin(const char *name, BuiltinFn fn);
 Value new_builtin(const char *name, BuiltinFn fn);
 

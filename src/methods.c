@@ -55,7 +55,13 @@ Value builtin_method(Value obj, Str *name) {
   case T_LIST: t = list_methods; break;
   case T_TUPLE: t = tuple_methods; break;
   case T_DICT: t = dict_methods; break;
-  case T_FILE: t = file_methods; break;
+  case T_FILE: {
+    File *ff = (File *)obj.o;
+    if (!strcmp(name->s, "closed")) return V_bool(ff->closed);
+    if (!strcmp(name->s, "name")) return ff->name ? V_str(ff->name) : (ff->fp == stdout ? V_str("<stdout>") : ff->fp == stderr ? V_str("<stderr>") : V_str("<stdin>"));
+    if (!strcmp(name->s, "mode")) return V_str(ff->mode ? ff->mode : "r");
+    if (!strcmp(name->s, "encoding")) return ff->bin ? V_undef() : V_str("utf-8");
+    t = file_methods; break; }
   case T_SET: t = set_methods; break;
   case T_ITER: case T_GEN: return gen_get_method(obj, name);
   case T_SOCK: return builtin_method_socket(obj, name);
@@ -697,18 +703,36 @@ static FILE *fp_of(Value *a) {
   if (f->closed || !f->fp) throw_error("ValueError", "I/O operation on closed file.");
   return f->fp;
 }
+Value file_result(File *f, Buf *b) {
+  if (!f->bin) return buf_to_str(b);
+  /* binary: raw bytes -> latin-1 str -> bytes object */
+  Buf o; buf_init(&o); buf_add(&o, "", 0);
+  for (int i = 0; i < b->len; i++) utf8_put(&o, (unsigned char)b->p[i]);
+  free(b->p);
+  Value l1 = buf_to_str(&o);
+  Value *mk = dict_find_cstr(g_builtins, "_mk_bytes");
+  if (!mk) return l1;
+  Value r = call_value(*mk, &l1, 1, NULL); decref(l1); return r;
+}
 static Value f_read(ARGS) {
   UNUSED; chk("read", n, 1, 2); FILE *fp = fp_of(a);
   int64_t lim = (n == 2 && a[1].t != T_NONE) ? need_int(a[1], "size") : -1;
-  Buf b; buf_init(&b); buf_add(&b, "", 0); int c;
-  while ((lim < 0 || b.len < lim) && (c = fgetc(fp)) != EOF) buf_addc(&b, (char)c);
-  return buf_to_str(&b);
+  Buf b; buf_init(&b); buf_add(&b, "", 0);
+  char tmp[65536];
+  for (;;) {
+    size_t want = sizeof tmp; if (lim >= 0 && (int64_t)want > lim - b.len) want = (size_t)(lim - b.len);
+    if (!want) break;
+    size_t got = fread(tmp, 1, want, fp);
+    if (!got) break;
+    buf_add(&b, tmp, (int)got);
+  }
+  return file_result(FSELF, &b);
 }
 static Value f_readline(ARGS) {
   UNUSED; FILE *fp = fp_of(a);
   Buf b; buf_init(&b); buf_add(&b, "", 0); int c;
   while ((c = fgetc(fp)) != EOF) { buf_addc(&b, (char)c); if (c == '\n') break; }
-  return buf_to_str(&b);
+  return file_result(FSELF, &b);
 }
 static Value f_readlines(ARGS) {
   UNUSED; fp_of(a);
@@ -717,11 +741,39 @@ static Value f_readlines(ARGS) {
   iter_done(&it); return V_obj(l, T_LIST);
 }
 static Value f_write(ARGS) {
-  UNUSED; chk("write", n, 2, 2); FILE *fp = fp_of(a);
-  Str *s = need_str(a[1], "write() argument");
+  UNUSED; chk("write", n, 2, 2); FILE *fp = fp_of(a); File *f = FSELF;
+  if (f->bin) {
+    Value sv;
+    if (a[1].t == T_STR || !try_get_attr(a[1], INTERN("_s"), &sv) || sv.t != T_STR) throw_error("TypeError", "a bytes-like object is required, not '%s'", type_name(a[1]));
+    Str *s = (Str *)sv.o; int cnt = 0;
+    for (int i = 0; i < s->len;) {
+      unsigned char c = (unsigned char)s->s[i], o;
+      if (c < 0x80) { o = c; i++; } else { o = (unsigned char)(((c & 0x1F) << 6) | (s->s[i + 1] & 0x3F)); i += 2; }
+      fputc(o, fp); cnt++;
+    }
+    decref(sv); return V_int(cnt);
+  }
+  if (a[1].t != T_STR) throw_error("TypeError", "write() argument must be str, not %s", type_name(a[1]));
+  Str *s = (Str *)a[1].o;
   fwrite(s->s, 1, s->len, fp);
   return V_int(s->cplen);
 }
+static Value f_seek(ARGS) {
+  UNUSED; chk("seek", n, 2, 3); FILE *fp = fp_of(a);
+  int wh = n == 3 ? (int)need_int(a[2], "whence") : 0;
+  if (fseek(fp, (long)need_int(a[1], "offset"), wh == 0 ? SEEK_SET : wh == 1 ? SEEK_CUR : SEEK_END) != 0) throw_error("OSError", "[Errno 22] Invalid argument");
+  return V_int(ftell(fp));
+}
+static Value f_tell(ARGS) { UNUSED; return V_int(ftell(fp_of(a))); }
+static Value f_truncate(ARGS) {
+  UNUSED; FILE *fp = fp_of(a); fflush(fp);
+  long sz = n >= 2 && a[1].t != T_NONE ? (long)need_int(a[1], "size") : ftell(fp);
+  if (ftruncate(fileno(fp), sz) != 0) throw_error("OSError", "truncate failed");
+  return V_int(sz);
+}
+static Value f_fileno(ARGS) { UNUSED; return V_int(fileno(fp_of(a))); }
+static Value f_isatty(ARGS) { UNUSED; return V_bool(isatty(fileno(fp_of(a)))); }
+static Value f_true(ARGS) { UNUSED; return V_bool(1); }
 static Value f_close(ARGS) {
   UNUSED; File *f = FSELF;
   if (!f->closed && f->fp && f->fp != stdin && f->fp != stdout && f->fp != stderr) fclose(f->fp);
@@ -729,6 +781,7 @@ static Value f_close(ARGS) {
   return V_none();
 }
 static Value f_flush(ARGS) { UNUSED; fflush(fp_of(a)); return V_none(); }
+static Value f_exit(ARGS) { UNUSED; File *f = FSELF; if (!f->closed && f->fp && f->fp != stdin && f->fp != stdout && f->fp != stderr) { fclose(f->fp); f->closed = 1; } return V_bool(0); }
 
 /* ============================================================ modules */
 static Value make_mod(const char *name) {
@@ -1231,8 +1284,9 @@ Value builtin_module(const char *name) {
   if (!strcmp(name, "_ssl")) return ssl_module();
   if (!strcmp(name, "_native")) return native_module();
   if (!strcmp(name, "_re")) return re_module();
-  if (!strcmp(name, "os")) {
-    Value md = make_mod("os");
+  if (!strcmp(name, "_osx")) return osx_module();
+  if (!strcmp(name, "_os")) {
+    Value md = make_mod("_os");
     mod_fn(md, "getenv", os_getenv); mod_fn(md, "getcwd", os_getcwd); mod_fn(md, "remove", os_remove); mod_fn(md, "unlink", os_remove);
     mod_fn(md, "chdir", os_chdir); mod_fn(md, "listdir", os_listdir); mod_fn(md, "mkdir", os_mkdir); mod_fn(md, "makedirs", os_makedirs);
     mod_fn(md, "rmdir", os_rmdir); mod_fn(md, "rename", os_rename); mod_fn(md, "system", os_system); mod_fn(md, "getpid", os_getpid);
@@ -1291,6 +1345,8 @@ void methods_init(void) {
   Dict *f = file_methods;
   regm(f, "read", f_read); regm(f, "readline", f_readline); regm(f, "readlines", f_readlines);
   regm(f, "write", f_write); regm(f, "close", f_close); regm(f, "flush", f_flush);
+  regm(f, "__exit__", f_exit); regm(f, "seek", f_seek); regm(f, "tell", f_tell); regm(f, "truncate", f_truncate); regm(f, "fileno", f_fileno);
+  regm(f, "isatty", f_isatty); regm(f, "readable", f_true); regm(f, "writable", f_true); regm(f, "seekable", f_true);
 }
 
 /* _regmethod("str", "name", fn): let cpy code (lib/_prelude.cpy) add methods to builtin types */

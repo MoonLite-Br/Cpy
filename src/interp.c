@@ -2167,15 +2167,15 @@ static char *find_module_source(const char *dotted, char *path, size_t psz, int 
   for (const char *p = dotted; *p && k < sizeof rel - 1; p++) rel[k++] = *p == '.' ? '/' : *p;
   rel[k] = 0;
   List *sp = (List *)get_sys_path().o;
-  static const char *exts[] = {".cpy", ".py"};
+  static const char *exts[] = {".cpi", ".cpy", ".py"};
   for (int i = 0; i < sp->len; i++) {
     if (sp->items[i].t != T_STR) continue;
     const char *dir = ((Str *)sp->items[i].o)->s;
-    for (int e = 0; e < 2; e++) {
+    for (int e = 0; e < 3; e++) {
       snprintf(path, psz, "%s/%s%s", dir, rel, exts[e]);
       if (file_exists(path)) { *is_pkg = 0; return read_file(path, NULL); }
     }
-    for (int e = 0; e < 2; e++) {
+    for (int e = 0; e < 3; e++) {
       snprintf(path, psz, "%s/%s/__init__%s", dir, rel, exts[e]);
       if (file_exists(path)) { *is_pkg = 1; return read_file(path, NULL); }
     }

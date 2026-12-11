@@ -54,8 +54,11 @@ int try_get_attr(Value o, Str *name, Value *out) {
 
 Value make_file(FILE *fp) {
   File *f = xmalloc(sizeof(File));
-  f->h.rc = 1; f->h.type = T_FILE; f->fp = fp; f->closed = 0;
+  f->h.rc = 1; f->h.type = T_FILE; f->fp = fp; f->closed = 0; f->bin = 0; f->name = NULL; f->mode = NULL;
   return V_obj(f, T_FILE);
+}
+Value make_file_ex(FILE *fp, int bin, const char *name, const char *mode) {
+  Value v = make_file(fp); File *f = (File *)v.o; f->bin = bin; f->name = name ? xstrdup(name) : NULL; f->mode = mode ? xstrdup(mode) : NULL; return v;
 }
 
 #define ARGS Value *a, int n, Kw *kw
@@ -722,20 +725,22 @@ static Value bi_exit(ARGS) {
 }
 
 static Value bi_open(ARGS) {
-  UNUSED; chk("open", n, 1, 2);
+  UNUSED; chk("open", n, 1, 8);
   Str *path = need_str(a[0], "open() path");
-  const char *mode = "r";
-  if (n == 2) mode = need_str(a[1], "open() mode")->s;
-  char m[8]; int k = 0;
-  for (const char *p = mode; *p && k < 6; p++) if (strchr("rwax+", *p)) m[k++] = *p;
+  const char *mode = "r"; Value *kv;
+  if (n >= 2) mode = need_str(a[1], "open() mode")->s;
+  else if ((kv = kwget(kw, "mode"))) mode = need_str(*kv, "open() mode")->s;
+  char m[8]; int k = 0, bin = 0;
+  for (const char *p = mode; *p && k < 6; p++) { if (*p == 'b') bin = 1; else if (strchr("rwax+", *p)) m[k++] = *p; }
   m[k] = 0;
   if (!k) throw_error("ValueError", "invalid mode: '%s'", mode);
-  FILE *fp = fopen(path->s, m);
+  char m2[10]; snprintf(m2, sizeof m2, "%sb", m);   /* always binary at the C level: text is UTF-8 passthrough */
+  FILE *fp = fopen(path->s, m2);
   if (!fp) {
     int e = errno;
     throw_errno(e, path->s, NULL);
   }
-  return make_file(fp);
+  return make_file_ex(fp, bin, path->s, mode);
 }
 
 /* convenience helpers kept from early cpy versions: read("file") / write("file", text) */
