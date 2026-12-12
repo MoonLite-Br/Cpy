@@ -999,6 +999,8 @@ static Value make_func(FuncDef *fd, Env *env) {
   while (cl->is_class && cl->parent) cl = cl->parent;
   Func *f = xmalloc(sizeof(Func));
   f->h.rc = 1; f->h.type = T_FUNC; f->def = fd; f->closure = cl; oinc(cl);
+  if (!gc_is_tracked(cl)) gc_track(cl);
+  gc_track(f);
   f->owner = NULL; f->name = fd->name; oinc(fd->name); f->attrs = NULL;
   f->defaults = xmalloc((fd->nparams ? fd->nparams : 1) * sizeof(Value));
   for (int i = 0; i < fd->nparams; i++) f->defaults[i] = V_undef();
@@ -1091,6 +1093,7 @@ static void throw_missing(const char *fname, Str **names, int cnt, const char *w
 
 static Value call_func(Func *f, Value *args, int n, Kw *kw) {
   FuncDef *fd = f->def;
+  GC_SAFEPOINT();
   if (fd->vm_state == 0) vm_compile(fd);      /* decides once; may reserve temp slots (fd->vm_ntemps) */
   if (g_depth >= g_max_depth + (g_raising ? 30 : 0)) throw_error("RecursionError", "maximum recursion depth exceeded");
   int star = fd->star, nn = fd->nnormal, nko = fd->nkwonly, kwstar = fd->kwstar;
@@ -1192,7 +1195,7 @@ Value instantiate_nometa(Class *cls, Value *args, int n, Kw *kw) {
     return r;
   }
   Inst *in = xmalloc(sizeof(Inst));
-  in->h.rc = 1; in->h.type = T_INST; in->cls = cls; oinc(cls); in->attrs = dict_new();
+  in->h.rc = 1; in->h.type = T_INST; in->cls = cls; oinc(cls); in->attrs = dict_new(); gc_track(in);
   Value iv = V_obj(in, T_INST);
   Value *init = class_lookup(cls, S_init);
   if (init) {
@@ -1876,6 +1879,7 @@ static int __attribute__((noinline)) exec_cold(Node *n, Env *env) {
     int broke = 0;
     for (;;) {
       if (!eval_cond(n->a, env)) break;
+      GC_SAFEPOINT();
       int s = exec_block(n->v, n->nv, env);
       if (s == ST_BREAK) { broke = 1; break; }
       if (s == ST_RET) return s;

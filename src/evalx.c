@@ -227,6 +227,15 @@ static Value bi_l1_to_str(ARGS) {
   Value r = V_strn((char *)raw, m); free(raw); return r;
 }
 /* latin-1 str -> str holding the raw bytes verbatim (for sockets); no UTF-8 validation */
+static Value bi_gc_collect(ARGS) { UNUSED; (void)a; (void)n; return V_int(gc_collect()); }
+static Value bi_gc_count(ARGS) { UNUSED; (void)a; (void)n; return V_int(gc_tracked_count()); }
+static Value bi_gc_thresh(ARGS) {
+  UNUSED; chk("_gc_threshold", n, 0, 1);
+  int old = gc_get_threshold();
+  if (n == 1 && a[0].t == T_INT) gc_set_threshold((int)a[0].i);
+  return V_int(old);
+}
+static Value bi_gc_enable(ARGS) { UNUSED; chk("_gc_enable", n, 1, 1); gc_enabled = val_truthy(a[0]); if (!gc_enabled) gc_pending = 0; return V_none(); }
 static Value bi_l1_to_raw(ARGS) {
   UNUSED; chk("_l1_to_raw", n, 1, 1);
   Str *s = need_str(a[0], "s");
@@ -242,6 +251,8 @@ static Value bi_l1_to_raw(ARGS) {
 }
 void evalx_init(void) {
   reg_builtin("_l1_to_raw", bi_l1_to_raw);
+  reg_builtin("_gc_collect", bi_gc_collect); reg_builtin("_gc_count", bi_gc_count);
+  reg_builtin("_gc_threshold", bi_gc_thresh); reg_builtin("_gc_enable", bi_gc_enable);
   reg_builtin("_str_to_l1", bi_str_to_l1); reg_builtin("_l1_to_str", bi_l1_to_str);
   reg_builtin("dir", bi_dir); reg_builtin("_regbuiltin", bi_regbuiltin);
   reg_builtin("eval", bi_eval); reg_builtin("exec", bi_exec); reg_builtin("_syntax_check", bi_syntax_check);

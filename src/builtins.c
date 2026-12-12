@@ -865,7 +865,7 @@ static Value bi_issubclass(ARGS) {
 static Dict *object_methods;
 static Value obj_new(ARGS) {
   UNUSED; if (n < 1 || a[0].t != T_CLASS) throw_error("TypeError", "object.__new__(X): X is not a type object");
-  Inst *in = xmalloc(sizeof(Inst)); in->h.rc = 1; in->h.type = T_INST; in->cls = (Class *)a[0].o; oinc(in->cls); in->attrs = dict_new();
+  Inst *in = xmalloc(sizeof(Inst)); in->h.rc = 1; in->h.type = T_INST; in->cls = (Class *)a[0].o; oinc(in->cls); in->attrs = dict_new(); gc_track(in);
   return V_obj(in, T_INST);
 }
 static Value obj_init(ARGS) { UNUSED; return V_none(); }

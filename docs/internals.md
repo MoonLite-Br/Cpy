@@ -27,7 +27,7 @@ source ──lexer.c──▶ tokens ──parser.c──▶ AST ──resolve.c
 - **Small-object recycling**: call frames (`Env`) with ≤8 slots come from a free list instead of malloc/free.
 - **Hot/cold split** in `interp.c`: `eval`/`exec_stmt` handle the common node kinds (name, constant, binop, compare, call, if/return/expr-statement) inline with an integer fast path (`int op int` skips the generic dispatcher entirely); everything else falls through to `eval_cold`/`exec_cold`.
 - **Direct call path**: `x.method(args)` and `f(args)` with no `*`/`**`/keywords go through `eval_call`, which resolves attribute-call binding without allocating an intermediate bound-method object, and calls `call_func` directly (no dispatch through `call_value`).
-- Reference counting frees temporaries immediately — long loops run in constant memory; reference cycles are not collected.
+- Reference counting frees temporaries immediately — long loops run in constant memory; reference cycles are collected by a trial-deletion cycle collector (src/gc.c; `gc.collect()`, `gc.disable()`, auto-triggered at call/loop safepoints; `CPY_GC_STRESS=N` collects every N tracked allocations for testing).
 
 ## Scopes
 

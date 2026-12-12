@@ -26,7 +26,7 @@ Trạng thái: `todo` / `doing` / `review` / `done`.
 | ID | Việc | Trạng thái |
 |---|---|---|
 | C1-1 | cpm: hoàn thiện (dict(os.environ) fix ở `dict()` C-level, GitHub provider test với mock, `pax_global` commit sha, `cpm build`/templates `cpm init --template`) | doing |
-| C1-2 | **Cycle collector** (refcount + dò chu trình list/dict/instance); tạm thời: `gc.collect()` thật | todo |
+| C1-2 | **Cycle collector** (refcount + dò chu trình list/dict/instance); tạm thời: `gc.collect()` thật | done (src/gc.c) |
 | C1-3 | Traceback đẹp: bắt SIGSEGV/stack overflow → `RecursionError`, lỗi có dòng/cột/call stack | todo |
 | C1-4 | **FFI** C: `ffi.cdll("libc.so").func("name","i(ii)")` qua `dlopen` + libffi nếu có (fallback không-libffi cho vài chữ ký) | todo |
 | C1-5 | `complex`/`4j`/`cmath`, dict views, `memoryview` (C-level) | todo |

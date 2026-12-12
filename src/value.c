@@ -24,6 +24,7 @@ void oom_fail(void) {
 void *xmalloc(size_t n) {
   void *p = malloc(n ? n : 1);
   if (!p) oom_fail();
+  memset(p, 0, n < 16 ? n : 16);   /* object header (rc,type,gc index) must start zeroed */
   return p;
 }
 void *xrealloc(void *p, size_t n) {
@@ -178,7 +179,7 @@ Str *intern(const char *s, int len) {
 List *list_new(int cap) {
   if (cap < 0) throw_error("MemoryError", "list too large");
   List *l = xmalloc(sizeof(List));
-  l->h.rc = 1; l->h.type = T_LIST; l->len = 0; l->cap = cap;
+  l->h.rc = 1; l->h.type = T_LIST; l->len = 0; l->cap = cap; gc_track(l);
   l->items = cap ? xmalloc(cap * sizeof(Value)) : NULL;
   return l;
 }
@@ -304,7 +305,7 @@ int val_eq(Value a, Value b) {
 /* -------------------------------------------------------------- Dict */
 Dict *dict_new(void) {
   Dict *d = xmalloc(sizeof(Dict));
-  d->h.rc = 1; d->h.type = T_DICT;
+  d->h.rc = 1; d->h.type = T_DICT; gc_track(d);
   d->e = NULL; d->n = d->cap = d->live = 0; d->idx = NULL; d->icap = 0;
   d->kind = DK_PLAIN; d->factory = V_none();
   return d;
@@ -419,7 +420,7 @@ int dict_del(Dict *d, Value key) {
 /* ------------------------------------------------------------- misc */
 Value make_bound(Value self, Value func) {
   Bound *b = xmalloc(sizeof(Bound));
-  b->h.rc = 1; b->h.type = T_BOUND; b->self = inc(self); b->func = inc(func);
+  b->h.rc = 1; b->h.type = T_BOUND; b->self = inc(self); b->func = inc(func); gc_track(b);
   return V_obj(b, T_BOUND);
 }
 int64_t range_len(Range *r) {
@@ -434,6 +435,7 @@ Value make_range(int64_t a, int64_t b, int64_t c) {
 
 void *env_freelist;
 void free_obj(Obj *o) {
+  if (gc_is_tracked(o)) gc_untrack(o);
   switch (o->type) {
   case T_LIST: case T_TUPLE: {
     List *l = (List *)o;

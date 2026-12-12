@@ -599,7 +599,7 @@ int vm_run(VMCode *vc, Env *env) {
       g_line = I->line;
       Value r = vm_unary(I->sub, a); SETR(I->a, r); break;
     }
-    case VM_JMP: ip = code + I->d; break;
+    case VM_JMP: ip = code + I->d; GC_SAFEPOINT(); break;
     case VM_JT: case VM_JF: {
       Value a = RDU(I->a); int t;
       if (a.t == T_BOOL || a.t == T_INT) t = a.i != 0; else t = val_truthy(a);

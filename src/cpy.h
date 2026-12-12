@@ -33,7 +33,7 @@ typedef enum {
   T_CLASS, T_INST, T_BOUND, T_MODULE, T_FILE, T_SOCK, T_SSLSOCK, T_SUPER, T_DESCR, T_ITER, T_GEN, T_BIGINT, T_ENV /* heap */
 } VType;
 
-typedef struct Obj { int rc; uint8_t type; } Obj;
+typedef struct Obj { int rc; uint8_t type; uint8_t gcb[3]; } Obj; /* gcb: 24-bit index into the cycle collector's tracked table (0 = untracked); xmalloc zeroes the header */
 typedef struct Value { uint8_t t; union { int64_t i; double d; Obj *o; }; } Value;
 
 #define IS_OBJ(v) ((v).t >= T_STR)
@@ -168,6 +168,16 @@ void oom_rearm(void);
 void oom_fail(void);
 extern int g_oom_active;
 void *xmalloc(size_t n);
+void gc_track(void *o);
+void gc_untrack(Obj *o);
+int gc_collect(void);
+extern int gc_pending;
+extern int gc_enabled;
+int gc_tracked_count(void);
+void gc_set_threshold(int n);
+int gc_get_threshold(void);
+static inline int gc_is_tracked(const void *o) { const Obj *p = o; return (p->gcb[0] | p->gcb[1] | p->gcb[2]) != 0; }
+#define GC_SAFEPOINT() do { if (__builtin_expect(gc_pending, 0)) gc_collect(); } while (0)
 void *xrealloc(void *p, size_t n);
 void *xcalloc(size_t a, size_t b);
 char *xstrdup(const char *s);
