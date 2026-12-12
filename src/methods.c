@@ -1285,6 +1285,7 @@ Value builtin_module(const char *name) {
   if (!strcmp(name, "_native")) return native_module();
   if (!strcmp(name, "_re")) return re_module();
   if (!strcmp(name, "_osx")) return osx_module();
+  if (!strcmp(name, "_ffi")) return ffi_module();
   if (!strcmp(name, "_os")) {
     Value md = make_mod("_os");
     mod_fn(md, "getenv", os_getenv); mod_fn(md, "getcwd", os_getcwd); mod_fn(md, "remove", os_remove); mod_fn(md, "unlink", os_remove);

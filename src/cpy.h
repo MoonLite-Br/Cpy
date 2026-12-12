@@ -286,6 +286,7 @@ Value ssl_module(void);
 Value native_module(void);
 Value re_module(void);
 Value osx_module(void);
+Value ffi_module(void);
 void sslsock_free(Obj *o);
 Value builtin_method_sslsock(Value obj, Str *name);
 int sock_get_fd(Value v);

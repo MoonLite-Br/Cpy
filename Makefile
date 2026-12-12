@@ -1,7 +1,7 @@
 CC      ?= cc
 CFLAGS  ?= -O2
 CFLAGS  += -Wall -Wextra -Wno-unused-parameter -Wno-misleading-indentation -std=gnu11
-LDLIBS  += -lm -pthread
+LDLIBS  += -lm -pthread -ldl
 LIBS    := $(wildcard lib/*.cpy)
 SRC     := $(sort $(wildcard src/*.c) src/stdlib_data.c)
 BIN     := bin/cpy
