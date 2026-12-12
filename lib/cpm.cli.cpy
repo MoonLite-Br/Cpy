@@ -3,7 +3,7 @@ import sys
 import os
 import json
 import shutil
-from cpm import config, manifest, core, semver, installer, lock as _lock, providers
+from cpm import config, manifest, core, semver, installer, lock as _lock, providers, templates
 from cpm.cache import Cache
 from cpm.errors import CpmError
 
@@ -14,7 +14,10 @@ HELP = """cpm %s - package manager for cpy (.cpi)
 usage: cpm <command> [options]
 
 project
-  init [--name N]              create cpi.json
+  init [--name N]              create cpi.json in this directory
+  new DIR [--template T]       scaffold a project (lib | app | cli)
+  test [filter]                run tests/test*.cpi
+  build                        run tests, then pack into dist/
   install [--frozen] [--prod]  install everything from cpi.json / cpi.lock
   add [-D] pkg[@range] ...     add dependencies (github:owner/repo[#ref], url:..., path:...)
   remove pkg ...               remove dependencies
@@ -82,6 +85,47 @@ def cmd_init(a):
     pos, f = _parse(a, set(), ('name', 'version'))
     p = core.init_project('.', f.get('name'), f.get('version', '0.1.0'))
     print("created " + p)
+
+def cmd_new(a):
+    pos, f = _parse(a, set(), ('template', 't'))
+    if len(pos) != 1:
+        raise CpmError("usage: cpm new DIR [--template lib|app|cli]")
+    files = templates.create(pos[0], f.get('template') or f.get('t') or 'lib')
+    print("created %s (%d files)" % (pos[0], len(files)))
+
+def cmd_test(a):
+    import subprocess
+    pr = _project()
+    tdir = os.path.join(pr.root, 'tests')
+    if not os.path.isdir(tdir):
+        raise CpmError("no tests/ directory")
+    names = sorted(n for n in os.listdir(tdir) if n.startswith('test') and (n.endswith('.cpi') or n.endswith('.cpy')))
+    if a:
+        names = [n for n in names if any(x in n for x in a)]
+    ok = bad = 0
+    env = os.environ.copy()
+    src = os.path.join(pr.root, pr.manifest().get('src', '.'))
+    env['CPY_PATH'] = src + (':' + env['CPY_PATH'] if env.get('CPY_PATH') else '')
+    for n in names:
+        r = subprocess.run([sys.executable, os.path.join(tdir, n)], cwd=pr.root, env=dict(env), capture_output=True)
+        if r.returncode == 0:
+            ok += 1
+            print("ok    " + n)
+        else:
+            bad += 1
+            print("FAIL  " + n)
+            sys.stdout.write(r.stdout.decode('utf-8', 'replace'))
+            sys.stdout.write(r.stderr.decode('utf-8', 'replace'))
+    print("%d passed, %d failed" % (ok, bad))
+    if bad:
+        raise CpmError("tests failed")
+
+def cmd_build(a):
+    pos, f = _parse(a, {'notest'})
+    if not f.get('notest') and os.path.isdir('tests'):
+        cmd_test([])
+    path, sha, m, files = core.pack('.', 'dist')
+    print("built %s  (%d files)\nsha256 %s" % (path, len(files), sha))
 
 def cmd_install(a):
     pos, f = _parse(a, {'frozen', 'prod', 'quiet', 'q'})
@@ -242,7 +286,7 @@ def cmd_config(a):
         raise CpmError("usage: cpm config get [KEY] | set KEY VALUE")
 
 COMMANDS = {
-    'init': cmd_init, 'install': cmd_install, 'i': cmd_install, 'add': cmd_add, 'remove': cmd_remove,
+    'new': cmd_new, 'test': cmd_test, 'build': cmd_build, 'init': cmd_init, 'install': cmd_install, 'i': cmd_install, 'add': cmd_add, 'remove': cmd_remove,
     'rm': cmd_remove, 'update': cmd_update, 'list': cmd_list, 'ls': cmd_list, 'tree': cmd_tree,
     'why': cmd_why, 'outdated': cmd_outdated, 'search': cmd_search, 'pack': cmd_pack,
     'publish': cmd_publish, 'yank': cmd_yank, 'run': cmd_run, 'registry': cmd_registry,

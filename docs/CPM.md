@@ -38,3 +38,11 @@ Biến môi trường: `CPI_HOME` (mặc định ~/.cpi), `CPI_REGISTRY`, `GITHU
 
 ## Bố cục cài đặt
 `cpi_modules/.pkgs/<name>/` (+`.cpm.json`), `cpi_modules/cpi.pth`, `cpi_modules/bin/<lệnh>`.
+
+## Dự án mới, test, build
+```
+cpm new mylib --template lib     # lib | app | cli  (có sẵn src/, tests/, cpi.json, README)
+cd mylib && cpm test             # chạy tests/test*.cpi (src/ tự nằm trong đường dẫn import)
+cpm build                        # test xong thì đóng gói dist/mylib-0.1.0.tar.gz (sha256 in ra)
+cpm publish --registry ../reg    # đưa vào registry tĩnh
+```
