@@ -116,6 +116,8 @@ def main():
     extra = ""
     if os.system(f"nm {lib} 2>/dev/null | grep -q SSL_CTX_new") == 0:
         extra = " -lssl -lcrypto"
+    # zlib symbols (crc32/inflate*) live in libz when CPY_HAVE_ZLIB
+    extra += " -lz"
     cmd = f"{cc} -O2 -I{ROOT}/src -o {out_path} {c_path} {lib} -lm -pthread{extra}"
     rc = os.system(cmd)
     if not keep_c:
