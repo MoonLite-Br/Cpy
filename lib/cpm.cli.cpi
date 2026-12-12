@@ -99,7 +99,7 @@ def cmd_test(a):
     tdir = os.path.join(pr.root, 'tests')
     if not os.path.isdir(tdir):
         raise CpmError("no tests/ directory")
-    names = sorted(n for n in os.listdir(tdir) if n.startswith('test') and (n.endswith('.cpi') or n.endswith('.cpy')))
+    names = sorted(n for n in os.listdir(tdir) if n.startswith('test') and (n.endswith('.cpi') or n.endswith('.cpi')))
     if a:
         names = [n for n in names if any(x in n for x in a)]
     ok = bad = 0

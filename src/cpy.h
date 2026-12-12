@@ -21,7 +21,7 @@
 #include <setjmp.h>
 #include <ctype.h>
 
-#define CPY_VERSION "1.13.0-dev"
+#define CPY_VERSION "1.13.11"
 #define MAX_PARAMS 32
 #define MAX_DEPTH 1000
 #define MAX_KW 16
@@ -315,9 +315,9 @@ int big_sign(Value v);
 void big_divmod(Value a, Value b, Value *q, Value *r);
 Value big_powmod(Value a, Value b, Value m);
 
-/* ---- traceback support for AOT-compiled code (selfhost/codegen.cpy) ----
+/* ---- traceback support for AOT-compiled code (selfhost/codegen.cpi) ----
  * AOT-generated C functions push/pop a Frame around their own body (see
- * gen_function in codegen.cpy) so an uncaught exception gets a real
+ * gen_function in codegen.cpi) so an uncaught exception gets a real
  * "File X, line N, in func" traceback instead of just a bare class+message.
  * Popping on every `return` without rewriting codegen's control flow into a
  * single-exit form: declare the Frame with
@@ -330,12 +330,12 @@ Value big_powmod(Value a, Value b, Value m);
  * for the tree-walking interpreter's own main().) */
 void cpy_frame_pop(Frame *f);
 
-/* ---- unboxed numeric primitives for AOT codegen (selfhost/codegen.cpy) ----
+/* ---- unboxed numeric primitives for AOT codegen (selfhost/codegen.cpi) ----
  * Each mirrors the corresponding branch of binop() exactly (same overflow /
  * zero-division checks, same error messages), just operating on raw
  * int64_t/double instead of a boxed Value. Used by the AOT compiler's
  * "fast" (unboxed) function variants so generated C doesn't need to
- * reproduce this logic inline. See selfhost/codegen.cpy for the codegen
+ * reproduce this logic inline. See selfhost/codegen.cpi for the codegen
  * side; these are the only new runtime entry points it needs. */
 int64_t cpy_add_i(int64_t a, int64_t b);
 int64_t cpy_sub_i(int64_t a, int64_t b);

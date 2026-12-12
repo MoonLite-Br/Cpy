@@ -3,7 +3,7 @@
 #   ./scripts/build-deb.sh [version]
 set -e
 cd "$(dirname "$0")/.."
-VER="${1:-1.11.0}"
+VER="${1:-1.13.111}"
 TMP="${TMPDIR:-/tmp}/cpy-deb-$$"
 
 make clean 2>/dev/null || true
@@ -15,7 +15,7 @@ mkdir -p "$TMP/DEBIAN" "$TMP/usr/bin" "$TMP/usr/share/cpy/selfhost" "$TMP/usr/sh
 
 install -m 0755 bin/cpy "$TMP/usr/bin/cpy"
 cp -a selfhost/. "$TMP/usr/share/cpy/selfhost/"
-printf '#!/bin/sh\nexec /usr/bin/cpy /usr/share/cpy/selfhost/aotc.cpy "$@"\n' > "$TMP/usr/bin/aotc"
+printf '#!/bin/sh\nexec /usr/bin/cpy /usr/share/cpy/selfhost/aotc.cpi "$@"\n' > "$TMP/usr/bin/aotc"
 chmod 0755 "$TMP/usr/bin/aotc"
 
 cp LICENSE "$TMP/usr/share/doc/cpy/copyright" 2>/dev/null || true

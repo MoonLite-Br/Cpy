@@ -16,9 +16,9 @@ Mục tiêu: chia việc song song, bàn giao bằng patch, kiểm thử chéo �
 
 - Repo: `cpy-1.12.0`, version `1.13.0-dev`. Mốc đã export: `cpy-1.13.0-dev-M7.tar.gz`.
 - Đã có: regex (`_re`), hashlib/hmac/zlib/struct/base64, os/subprocess/shutil/tempfile/pathlib, tarfile/zipfile/gzip, HTTP(S) client binary-safe, OpenSSL/zlib tự dò.
-- Đổi hướng: không cần giống Python 100%, đuôi file **`.cpi`** (ưu tiên `.cpi` > `.cpy` > `.py`).
+- Đổi hướng: không cần giống Python 100%, đuôi file **`.cpi`** (ưu tiên `.cpi` > `.cpi` > `.py`).
 - **cpm** (quản lý gói): mới dựng, chạy end-to-end với registry tĩnh local (`sh tools/cpm_e2e.sh`). Đang sửa: `dict(os.environ)` lỗi (`dict()` C chưa nhận object có `keys()`), `cpm run` bị ảnh hưởng.
-- Chưa commit: toàn bộ `lib/cpm.*.cpy`, `tools/cpm`, `tools/cpm_e2e.sh`, thay đổi `src/interp.c` (`cpi.pth`), `src/main.c` (`-m`, `-c` args), `src/methods.c` (`sys.executable`).
+- Chưa commit: toàn bộ `lib/cpm.*.cpi`, `tools/cpm`, `tools/cpm_e2e.sh`, thay đổi `src/interp.c` (`cpi.pth`), `src/main.c` (`-m`, `-c` args), `src/methods.c` (`sys.executable`).
 
 ### Đính chính phản hồi bên ngoài (để khỏi làm việc thừa)
 - "Mỗi generator 1 thread 8MB": **đã cũ** — hiện dùng engine `ucontext` (log build: "generators: fast ucontext engine"). Việc còn lại: đo RAM với 10k generator, không phải viết lại.
@@ -30,8 +30,8 @@ Mục tiêu: chia việc song song, bàn giao bằng patch, kiểm thử chéo �
 | Vùng | Chủ | Ghi chú |
 |---|---|---|
 | `src/*.c`, `src/cpy.h`, `Makefile` (lõi interpreter, VM, regex, native) | **Claude1** | Cycle GC, signal/traceback, FFI |
-| `lib/cpm.*.cpy`, `tools/cpm*`, hook import trong `interp.c` | **Claude1** | Giai đoạn đầu; sau bàn giao Claude2 test |
-| `lib/*.cpy` stdlib còn lại (inspect, timeit, secrets, decimal, cmath, memoryview-wrapper, json lỗi, …) | **Claude2** | Viết bằng cpy thuần, không đụng C |
+| `lib/cpm.*.cpi`, `tools/cpm*`, hook import trong `interp.c` | **Claude1** | Giai đoạn đầu; sau bàn giao Claude2 test |
+| `lib/*.cpi` stdlib còn lại (inspect, timeit, secrets, decimal, cmath, memoryview-wrapper, json lỗi, …) | **Claude2** | Viết bằng cpy thuần, không đụng C |
 | `tests/`, `tools/probes.py`, `tools/run_conf.py` | **Claude2** (viết mới) / Claude1 (chỉ đọc) | Thêm probe, tăng độ phủ |
 | `docs/`, `README.md`, `CHANGELOG.md`, spec cú pháp | **Claude2** | Tiếng Việt, ngắn gọn |
 | `editor/vscode/` (TextMate grammar cho `.cpi`), `.github/workflows/` CI | **Claude2** | Không cần build C |

@@ -1,4 +1,4 @@
-# lib/datetime.cpy - pure-cpy datetime (date, time, datetime, timedelta, tzinfo, timezone)
+# lib/datetime.cpi - pure-cpy datetime (date, time, datetime, timedelta, tzinfo, timezone)
 import time as _time
 
 MINYEAR = 1

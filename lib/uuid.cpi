@@ -1,4 +1,4 @@
-# lib/uuid.cpy - pure-cpy uuid (UUID class, uuid1/3/4/5; 3/5 need hashlib)
+# lib/uuid.cpi - pure-cpy uuid (UUID class, uuid1/3/4/5; 3/5 need hashlib)
 import random as _random
 import time as _time
 

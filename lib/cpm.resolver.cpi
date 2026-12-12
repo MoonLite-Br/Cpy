@@ -14,7 +14,7 @@ class Resolver:
         self.locked = dict(locked or {})
         for n in update:                # names to ignore in lock (to upgrade)
             self.locked.pop(n, None)
-        self.cpy_version = cpy_version
+        self.cpi_version = cpy_version
         self._cands = {}
         self.steps = 0
 
@@ -54,10 +54,10 @@ class Resolver:
         return self._cands[key]
 
     def _cpy_ok(self, c):
-        if not c.cpy:
+        if not c.cpi:
             return True
         try:
-            return semver.satisfies(self.cpy_version, c.cpy, True)
+            return semver.satisfies(self.cpi_version, c.cpi, True)
         except Exception:
             return True
 
@@ -157,5 +157,5 @@ class Resolver:
                 return r
         if skipped_cpy and len(skipped_cpy) == len(ordered):
             self._fail("%s requires a different cpy version (this is %s): %s" % (
-                name, self.cpy_version, ", ".join("%s needs cpy %s" % (c.version, c.cpy) for c in skipped_cpy)))
+                name, self.cpi_version, ", ".join("%s needs cpy %s" % (c.version, c.cpi) for c in skipped_cpy)))
         return None

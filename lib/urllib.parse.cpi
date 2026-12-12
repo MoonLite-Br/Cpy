@@ -1,6 +1,6 @@
-# lib/urllib.parse.cpy - pure-cpy urllib.parse (str only; no bytes support)
+# lib/urllib.parse.cpi - pure-cpy urllib.parse (str only; no bytes support)
 # NOTE: embedded under the dotted name "urllib.parse"; when loaded from a directory it
-# must live at <dir>/urllib/parse.cpy (find_module_source maps dots to '/').
+# must live at <dir>/urllib/parse.cpi (find_module_source maps dots to '/').
 from collections import namedtuple
 
 uses_relative = ["", "ftp", "http", "gopher", "nntp", "imap", "wais", "file", "https", "shttp", "mms", "prospero", "rtsp", "rtspu", "sftp", "svn", "svn+ssh", "ws", "wss"]

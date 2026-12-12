@@ -1,4 +1,4 @@
-# lib/calendar.cpy - pure-cpy calendar module (text calendars; HTMLCalendar omitted)
+# lib/calendar.cpi - pure-cpy calendar module (text calendars; HTMLCalendar omitted)
 import datetime as _dt
 
 MONDAY, TUESDAY, WEDNESDAY, THURSDAY, FRIDAY, SATURDAY, SUNDAY = 0, 1, 2, 3, 4, 5, 6

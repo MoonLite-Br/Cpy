@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.13.11
+
+### Release (M11-diag)
+- Bump to **1.13.11** from M11 diagnostic tree.
+- Source extension **.cpi** (`.cpy` still accepted by the interpreter where wired).
+- Restored/kept `assets/` (banner, logo, architecture SVGs).
+- Includes expanded runtime pieces from M11 (`gc`, `ffi` when present) and **cpm** library modules under `lib/cpm*.cpi`.
+- Packaging docs target full CI artifact matrix (linux x86_64/arm64, termux arm64, deb amd64/arm64).
+
 ## 1.12.0
 
 ### Language / runtime

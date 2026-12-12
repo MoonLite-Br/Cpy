@@ -13,4 +13,4 @@ Kiểu: `void i8 u8 i16 u16 i32 u32 i64 u64 f32 f64 ptr str bytes bool` (+ `int 
 
 Cách hoạt động: dlopen/dlsym + một prototype chung `f(6 int, 8 double)` — int và float dùng thanh ghi độc lập trên x86-64 và AArch64, nên không cần libffi.
 Giới hạn: ≤6 tham số nguyên/con trỏ, ≤8 tham số float; không có struct truyền theo giá trị, hàm variadic (printf…), callback.
-Ví dụ thật: `lib/sqlite3.cpy` — DB-API 2.0 đầy đủ viết 100% bằng ffi (output giống CPython trên `tests/t101_sqlite3.cpy`).
+Ví dụ thật: `lib/sqlite3.cpi` — DB-API 2.0 đầy đủ viết 100% bằng ffi (output giống CPython trên `tests/t101_sqlite3.cpi`).

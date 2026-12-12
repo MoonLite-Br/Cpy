@@ -1,4 +1,4 @@
-# lib/csv.cpy - pure-cpy csv (reader, writer, DictReader, DictWriter, dialects)
+# lib/csv.cpi - pure-cpy csv (reader, writer, DictReader, DictWriter, dialects)
 
 QUOTE_MINIMAL = 0
 QUOTE_ALL = 1

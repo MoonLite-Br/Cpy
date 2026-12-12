@@ -1,4 +1,4 @@
-# lib/statistics.cpy - pure-cpy statistics (exact via Fraction, CPython-compatible result types)
+# lib/statistics.cpi - pure-cpy statistics (exact via Fraction, CPython-compatible result types)
 import math
 from fractions import Fraction
 from collections import namedtuple

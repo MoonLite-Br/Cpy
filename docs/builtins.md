@@ -63,4 +63,4 @@
 
 **asyncio** — `run(coro) sleep(seconds) gather(*aws) create_task(coro) wait_for(aw, timeout) get_event_loop() Task` (`.cancel() .done .result .exception .add_done_callback`); a real cooperative single-threaded event loop, not a thread pool.
 
-Your own `.cpy`/`.py` files and packages import the same way (`sys.path`, `$CPY_PATH`).
+Your own `.cpi`/`.py` files and packages import the same way (`sys.path`, `$CPY_PATH`).

@@ -20,7 +20,7 @@ termux_step_make_install() {
 	cp -a selfhost/. "$TERMUX_PREFIX/share/cpy/selfhost/"
 	cat > "$TERMUX_PREFIX/bin/aotc" <<-WRAP
 	#!/data/data/com.termux/files/usr/bin/sh
-	exec $TERMUX_PREFIX/bin/cpy $TERMUX_PREFIX/share/cpy/selfhost/aotc.cpy "\$@"
+	exec $TERMUX_PREFIX/bin/cpy $TERMUX_PREFIX/share/cpy/selfhost/aotc.cpi "\$@"
 	WRAP
 	chmod 700 "$TERMUX_PREFIX/bin/aotc"
 }

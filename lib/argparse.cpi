@@ -1,4 +1,4 @@
-# lib/argparse.cpy - pure-cpy argparse (port of CPython's, regex-free; no 'bytes'/re needed)
+# lib/argparse.cpi - pure-cpy argparse (port of CPython's, regex-free; no 'bytes'/re needed)
 import sys as _sys
 import os as _os
 import textwrap as _textwrap

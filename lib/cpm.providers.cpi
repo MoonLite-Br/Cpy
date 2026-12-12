@@ -75,7 +75,7 @@ class Candidate:
         self.deps = deps or {}      # name -> spec string
         self.source = source        # provider id string, stored in the lock file
         self.dist = dist or {}      # {url, sha256, size} or {path} ...
-        self.cpy = cpy
+        self.cpi = cpy
         self.yanked = yanked
         self.extra = extra or {}
 

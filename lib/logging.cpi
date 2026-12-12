@@ -1,4 +1,4 @@
-# lib/logging.cpy - pure-cpy logging (no logging.handlers / config submodules)
+# lib/logging.cpi - pure-cpy logging (no logging.handlers / config submodules)
 import sys
 import time
 import os

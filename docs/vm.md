@@ -24,7 +24,7 @@ Bionic has no `ucontext`, so generators used to fall back to one OS thread per g
 per-arch assembly) > threads. `make` prints which one was chosen; test the Termux path on
 Linux with `make FORCE_SIGALT=1`.
 
-## AOT (selfhost/aotc.cpy)
+## AOT (selfhost/aotc.cpi)
 - **Traceback**: AOT-compiled binaries now push a real `Frame` per boxed
   function call (cleanup-attribute based, so every `return` path pops it
   automatically) and wrap `main()` in a `Handler`, so an uncaught exception
@@ -48,7 +48,7 @@ Linux with `make FORCE_SIGALT=1`.
   expression, the function stays on the boxed tier, since there's no
   general way to unbox an arbitrary builtin's return value back into the
   fast domain. See TypeInfer.stmt_call_boxable/arg_representable and
-  Gen.gen_boxed_call_stmt_fast/gen_fast_arg_boxed in codegen.cpy.
+  Gen.gen_boxed_call_stmt_fast/gen_fast_arg_boxed in codegen.cpi.
 - **`**` is now supported in the fast tier** when its result type is
   provable at compile time: float-involved (`x ** y` with either operand
   float) is always float regardless of the exponent's sign, so that's
@@ -71,7 +71,7 @@ formatter (`buf_add_int` for the general/embedded case, `int_to_str` for
 `str(i)` in a loop, bringing it to roughly CPython's speed; benefits
 anything that formats ints into strings, not just that one call site.
 
-## Self-hosted parser (selfhost/parser.cpy, used by aotc.cpy)
+## Self-hosted parser (selfhost/parser.cpi, used by aotc.cpi)
 Was a much narrower subset of the language than the real C parser
 (src/parser.c) -- anything it couldn't parse would fail the WHOLE file with
 a raw "expected NEWLINE, got ..." error, even if the unparseable construct
@@ -84,7 +84,7 @@ arguments at call sites -- the same constructs the real parser accepts.
 Codegen still correctly rejects actually *compiling* any of these to AOT
 (numeric-only, same as before) -- the fix is that parsing past them no
 longer blocks the rest of the file. Every "call" node consumer in
-codegen.cpy (5 call sites) and the self-hosted tree-walker (interp.cpy,
+codegen.cpi (5 call sites) and the self-hosted tree-walker (interp.cpi,
 used only by selfhost_test.sh) was audited to either handle the new
 `kwargs` field or explicitly reject it with a clear error -- several of
 them would otherwise have silently DROPPED keyword arguments instead of
@@ -127,7 +127,7 @@ native `long` width. (Every call site updated to match -- a mismatched
 real bug on a 32-bit-`long` platform.)
 
 ## Self-hosted toolchain performance (measured, not assumed)
-Checked whether the self-hosted lexer/parser/codegen (selfhost/*.cpy,
+Checked whether the self-hosted lexer/parser/codegen (selfhost/*.cpi,
 which run AS a cpy program, through the interpreter, when `aotc` compiles
 something) are actually a bottleneck. They're not: an 800-line/200-function
 file lexes+parses+codegens in ~34ms, and an 8000-line file in ~364ms --
@@ -137,7 +137,7 @@ linking against libcpyrt.a) -- 2-4x the self-hosted frontend's own cost.
 So "optimize the self-hosted toolchain" wouldn't move the needle on `aotc`'s
 actual wall-clock time for realistic inputs; the native compile/link step
 dominates and is inherent to the AOT approach, not a self-hosting problem.
-(selfhost/cpy.cpy, a *second* self-hosted tree-walking interpreter used
+(selfhost/cpy.cpi, a *second* self-hosted tree-walking interpreter used
 only by selfhost_test.sh to cross-check AOT output, is inherently slower
 -- double interpretation -- but it's a testing tool, not something a user
 runs, so its speed doesn't matter the same way.)

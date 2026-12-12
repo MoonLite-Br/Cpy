@@ -103,7 +103,7 @@ const struct StdlibEntry g_stdlib[] = {
 "        return _instantiate(cls, a, k)\n"
 },
 {"_prelude",
-"# lib/_prelude.cpy - loaded at startup. Methods/builtins that are easiest to\n"
+"# lib/_prelude.cpi - loaded at startup. Methods/builtins that are easiest to\n"
 "# write in cpy itself, registered into the native method tables.\n"
 "\n"
 "class code:\n"
@@ -957,7 +957,7 @@ const struct StdlibEntry g_stdlib[] = {
 "    return 0\n"
 },
 {"argparse",
-"# lib/argparse.cpy - pure-cpy argparse (port of CPython's, regex-free; no 'bytes'/re needed)\n"
+"# lib/argparse.cpi - pure-cpy argparse (port of CPython's, regex-free; no 'bytes'/re needed)\n"
 "import sys as _sys\n"
 "import os as _os\n"
 "import textwrap as _textwrap\n"
@@ -2603,7 +2603,7 @@ const struct StdlibEntry g_stdlib[] = {
 "    return t\n"
 },
 {"asyncio",
-"# lib/asyncio.cpy - a real, single-threaded, cooperative event loop, in the\n"
+"# lib/asyncio.cpi - a real, single-threaded, cooperative event loop, in the\n"
 "# spirit of Python's own asyncio (concurrency via taking turns at `await`\n"
 "# points, not OS threads or real parallelism -- exactly how CPython's\n"
 "# asyncio itself works internally).\n"
@@ -3271,7 +3271,7 @@ const struct StdlibEntry g_stdlib[] = {
 "    _g[_k] = _d[_k]\n"
 },
 {"calendar",
-"# lib/calendar.cpy - pure-cpy calendar module (text calendars; HTMLCalendar omitted)\n"
+"# lib/calendar.cpi - pure-cpy calendar module (text calendars; HTMLCalendar omitted)\n"
 "import datetime as _dt\n"
 "\n"
 "MONDAY, TUESDAY, WEDNESDAY, THURSDAY, FRIDAY, SATURDAY, SUNDAY = 0, 1, 2, 3, 4, 5, 6\n"
@@ -4162,7 +4162,7 @@ const struct StdlibEntry g_stdlib[] = {
 "    tdir = os.path.join(pr.root, 'tests')\n"
 "    if not os.path.isdir(tdir):\n"
 "        raise CpmError(\"no tests/ directory\")\n"
-"    names = sorted(n for n in os.listdir(tdir) if n.startswith('test') and (n.endswith('.cpi') or n.endswith('.cpy')))\n"
+"    names = sorted(n for n in os.listdir(tdir) if n.startswith('test') and (n.endswith('.cpi') or n.endswith('.cpi')))\n"
 "    if a:\n"
 "        names = [n for n in names if any(x in n for x in a)]\n"
 "    ok = bad = 0\n"
@@ -5395,7 +5395,7 @@ const struct StdlibEntry g_stdlib[] = {
 "        self.deps = deps or {}      # name -> spec string\n"
 "        self.source = source        # provider id string, stored in the lock file\n"
 "        self.dist = dist or {}      # {url, sha256, size} or {path} ...\n"
-"        self.cpy = cpy\n"
+"        self.cpi = cpy\n"
 "        self.yanked = yanked\n"
 "        self.extra = extra or {}\n"
 "\n"
@@ -5621,7 +5621,7 @@ const struct StdlibEntry g_stdlib[] = {
 "        self.locked = dict(locked or {})\n"
 "        for n in update:                # names to ignore in lock (to upgrade)\n"
 "            self.locked.pop(n, None)\n"
-"        self.cpy_version = cpy_version\n"
+"        self.cpi_version = cpy_version\n"
 "        self._cands = {}\n"
 "        self.steps = 0\n"
 "\n"
@@ -5661,10 +5661,10 @@ const struct StdlibEntry g_stdlib[] = {
 "        return self._cands[key]\n"
 "\n"
 "    def _cpy_ok(self, c):\n"
-"        if not c.cpy:\n"
+"        if not c.cpi:\n"
 "            return True\n"
 "        try:\n"
-"            return semver.satisfies(self.cpy_version, c.cpy, True)\n"
+"            return semver.satisfies(self.cpi_version, c.cpi, True)\n"
 "        except Exception:\n"
 "            return True\n"
 "\n"
@@ -5764,7 +5764,7 @@ const struct StdlibEntry g_stdlib[] = {
 "                return r\n"
 "        if skipped_cpy and len(skipped_cpy) == len(ordered):\n"
 "            self._fail(\"%s requires a different cpy version (this is %s): %s\" % (\n"
-"                name, self.cpy_version, \", \".join(\"%s needs cpy %s\" % (c.version, c.cpy) for c in skipped_cpy)))\n"
+"                name, self.cpi_version, \", \".join(\"%s needs cpy %s\" % (c.version, c.cpi) for c in skipped_cpy)))\n"
 "        return None\n"
 },
 {"cpm.semver",
@@ -6093,7 +6093,7 @@ const struct StdlibEntry g_stdlib[] = {
 "    return sorted(files)\n"
 },
 {"csv",
-"# lib/csv.cpy - pure-cpy csv (reader, writer, DictReader, DictWriter, dialects)\n"
+"# lib/csv.cpi - pure-cpy csv (reader, writer, DictReader, DictWriter, dialects)\n"
 "\n"
 "QUOTE_MINIMAL = 0\n"
 "QUOTE_ALL = 1\n"
@@ -6916,7 +6916,7 @@ const struct StdlibEntry g_stdlib[] = {
 "    return wrap(cls)\n"
 },
 {"datetime",
-"# lib/datetime.cpy - pure-cpy datetime (date, time, datetime, timedelta, tzinfo, timezone)\n"
+"# lib/datetime.cpi - pure-cpy datetime (date, time, datetime, timedelta, tzinfo, timezone)\n"
 "import time as _time\n"
 "\n"
 "MINYEAR = 1\n"
@@ -10710,7 +10710,7 @@ const struct StdlibEntry g_stdlib[] = {
 "    return '(?s:' + ''.join(out) + ')\\\\Z'\n"
 },
 {"fractions",
-"# lib/fractions.cpy - pure-cpy Fraction\n"
+"# lib/fractions.cpi - pure-cpy Fraction\n"
 "from math import gcd as _gcd\n"
 "\n"
 "_HASH_MOD = 2305843009213693951\n"
@@ -12176,7 +12176,7 @@ const struct StdlibEntry g_stdlib[] = {
 "    return iter([tuple(items[i:i + n]) for i in range(0, len(items), n)])\n"
 },
 {"json",
-"# lib/json.cpy - a small, dependency-free JSON encoder/decoder.\n"
+"# lib/json.cpi - a small, dependency-free JSON encoder/decoder.\n"
 "\n"
 "_WS = \" \\t\\n\\r\"\n"
 "\n"
@@ -12427,7 +12427,7 @@ const struct StdlibEntry g_stdlib[] = {
 "    return s in softkwlist\n"
 },
 {"logging",
-"# lib/logging.cpy - pure-cpy logging (no logging.handlers / config submodules)\n"
+"# lib/logging.cpi - pure-cpy logging (no logging.handlers / config submodules)\n"
 "import sys\n"
 "import time\n"
 "import os\n"
@@ -16703,7 +16703,7 @@ const struct StdlibEntry g_stdlib[] = {
 "    return sql.rstrip().endswith(';')\n"
 },
 {"ssl",
-"# lib/ssl.cpy - a small client-side TLS layer, in the spirit of Python's\n"
+"# lib/ssl.cpi - a small client-side TLS layer, in the spirit of Python's\n"
 "# `ssl` module, over the native _ssl module (src/ssl_mod.c, OpenSSL).\n"
 "try:\n"
 "    from _ssl import _wrap_socket\n"
@@ -16816,7 +16816,7 @@ const struct StdlibEntry g_stdlib[] = {
 "    return kind + perms\n"
 },
 {"statistics",
-"# lib/statistics.cpy - pure-cpy statistics (exact via Fraction, CPython-compatible result types)\n"
+"# lib/statistics.cpi - pure-cpy statistics (exact via Fraction, CPython-compatible result types)\n"
 "import math\n"
 "from fractions import Fraction\n"
 "from collections import namedtuple\n"
@@ -21960,7 +21960,7 @@ const struct StdlibEntry g_stdlib[] = {
 "        for path in paths:\n"
 "            if os.path.isfile(path):\n"
 "                fn = os.path.basename(path)\n"
-"                if not (fn.endswith('.py') or fn.endswith('.cpy')):\n"
+"                if not (fn.endswith('.py') or fn.endswith('.cpi')):\n"
 "                    continue\n"
 "                if not fnmatch.fnmatch(fn, pattern):\n"
 "                    continue\n"
@@ -22134,7 +22134,7 @@ const struct StdlibEntry g_stdlib[] = {
 "    return tests\n"
 },
 {"urllib",
-"# lib/urllib.cpy - a minimal, dependency-free HTTP/1.1 client, in the spirit\n"
+"# lib/urllib.cpi - a minimal, dependency-free HTTP/1.1 client, in the spirit\n"
 "# of Python's urllib.request but trimmed to what actually fits a scripting\n"
 "# tool: GET/POST/PUT/DELETE with headers and a body, redirects, and chunked\n"
 "# or Content-Length responses. https:// works when this cpy binary was\n"
@@ -22525,9 +22525,9 @@ const struct StdlibEntry g_stdlib[] = {
 "    return request(method, url, data=data, timeout=timeout)\n"
 },
 {"urllib.parse",
-"# lib/urllib.parse.cpy - pure-cpy urllib.parse (str only; no bytes support)\n"
+"# lib/urllib.parse.cpi - pure-cpy urllib.parse (str only; no bytes support)\n"
 "# NOTE: embedded under the dotted name \"urllib.parse\"; when loaded from a directory it\n"
-"# must live at <dir>/urllib/parse.cpy (find_module_source maps dots to '/').\n"
+"# must live at <dir>/urllib/parse.cpi (find_module_source maps dots to '/').\n"
 "from collections import namedtuple\n"
 "\n"
 "uses_relative = [\"\", \"ftp\", \"http\", \"gopher\", \"nntp\", \"imap\", \"wais\", \"file\", \"https\", \"shttp\", \"mms\", \"prospero\", \"rtsp\", \"rtspu\", \"sftp\", \"svn\", \"svn+ssh\", \"ws\", \"wss\"]\n"
@@ -23018,7 +23018,7 @@ const struct StdlibEntry g_stdlib[] = {
 "    return None, url\n"
 },
 {"uuid",
-"# lib/uuid.cpy - pure-cpy uuid (UUID class, uuid1/3/4/5; 3/5 need hashlib)\n"
+"# lib/uuid.cpi - pure-cpy uuid (UUID class, uuid1/3/4/5; 3/5 need hashlib)\n"
 "import random as _random\n"
 "import time as _time\n"
 "\n"

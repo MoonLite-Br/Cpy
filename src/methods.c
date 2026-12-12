@@ -1350,7 +1350,7 @@ void methods_init(void) {
   regm(f, "isatty", f_isatty); regm(f, "readable", f_true); regm(f, "writable", f_true); regm(f, "seekable", f_true);
 }
 
-/* _regmethod("str", "name", fn): let cpy code (lib/_prelude.cpy) add methods to builtin types */
+/* _regmethod("str", "name", fn): let cpy code (lib/_prelude.cpi) add methods to builtin types */
 static Value bi_regmethod(ARGS) {
   UNUSED; chk("_regmethod", n, 3, 3);
   const char *tn = need_str(a[0], "type")->s; Str *nm = need_str(a[1], "name");

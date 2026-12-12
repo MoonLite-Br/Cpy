@@ -1779,7 +1779,7 @@ class TestLoader:
         for path in paths:
             if os.path.isfile(path):
                 fn = os.path.basename(path)
-                if not (fn.endswith('.py') or fn.endswith('.cpy')):
+                if not (fn.endswith('.py') or fn.endswith('.cpi')):
                     continue
                 if not fnmatch.fnmatch(fn, pattern):
                     continue

@@ -1,4 +1,4 @@
-# lib/fractions.cpy - pure-cpy Fraction
+# lib/fractions.cpi - pure-cpy Fraction
 from math import gcd as _gcd
 
 _HASH_MOD = 2305843009213693951

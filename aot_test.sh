@@ -2,10 +2,10 @@
 cd "$(dirname "$0")" || exit 1
 BIN=./bin/cpy
 pass=0; fail=0
-for f in tests/aot/t_*.cpy; do
+for f in tests/aot/t_*.cpi; do
   i_out=$(CPY_NOVM=1 "$BIN" "$f" 2>&1)
   i_exit=$?
-  "$BIN" selfhost/aotc.cpy "$f" -o /tmp/aot_check_bin > /tmp/aot_check_log 2>&1
+  "$BIN" selfhost/aotc.cpi "$f" -o /tmp/aot_check_bin > /tmp/aot_check_log 2>&1
   if ! grep -q "aotc: wrote" /tmp/aot_check_log; then
     echo "COMPILE-FAIL $f"; cat /tmp/aot_check_log; fail=$((fail+1)); continue
   fi

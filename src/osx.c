@@ -1,5 +1,5 @@
 #define _GNU_SOURCE
-/* osx.c - `_osx`: POSIX primitives for lib/os.cpy, subprocess.cpy, shutil.cpy, tempfile.cpy.
+/* osx.c - `_osx`: POSIX primitives for lib/os.cpi, subprocess.cpi, shutil.cpi, tempfile.cpi.
  * Binary data crosses as "latin-1 strs" (one code point per byte), like _native. */
 #include <stdio.h>
 #include <string.h>

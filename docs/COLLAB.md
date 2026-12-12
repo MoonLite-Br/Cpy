@@ -4,16 +4,16 @@ Hai Claude làm song song, **không chung sandbox**. Cầu nối duy nhất là 
 
 ## 0. Bối cảnh (đọc 2 phút)
 - cpy = interpreter kiểu Python viết bằng C (tree-walking + bytecode VM). Ngôn ngữ đang **tách khỏi Python**: đuôi file `.cpi`, không cần tương thích 100% CPython.
-- Stdlib viết bằng chính cpy tại `lib/*.cpy` (nhúng qua `tools/gen_stdlib.sh` → `src/stdlib_data.c`). Sửa/thêm lib → `touch lib/*.cpy && make`.
+- Stdlib viết bằng chính cpy tại `lib/*.cpi` (nhúng qua `tools/gen_stdlib.sh` → `src/stdlib_data.c`). Sửa/thêm lib → `touch lib/*.cpi && make`.
 - Module native C đăng ký trong `src/methods.c` (`_native`, `_re`, `_osx`, `_math`, `_os`, `_ssl`, `_socket`...). Dữ liệu nhị phân qua biên C/cpy là "latin-1 str"; class `bytes` giữ `_s`.
-- `cpm` = package manager (`lib/cpm.*.cpy`, launcher `tools/cpm`): manifest `cpi.json`, lock `cpi.lock`, registry tĩnh (URL hoặc thư mục) + `github:`/`url:`/`path:`, cài vào `cpi_modules/.pkgs`, `cpi.pth`.
+- `cpm` = package manager (`lib/cpm.*.cpi`, launcher `tools/cpm`): manifest `cpi.json`, lock `cpi.lock`, registry tĩnh (URL hoặc thư mục) + `github:`/`url:`/`path:`, cài vào `cpi_modules/.pkgs`, `cpi.pth`.
 - Workspace: `cpy-1.12.0/` (version `1.13.0-dev`). Build `make`; test `sh run_tests.sh`, `sh aot_test.sh`, `python3 tools/run_conf.py bin/cpy` (so khớp CPython, 189 probe), `sh tools/cpm_e2e.sh` (cpm end-to-end).
 - Mốc hiện tại: conformance 88.9% (168/189); run_tests 76/76; aot 18/18.
 
 ## 1. Phân vai
 | | Claude1 (người viết lõi) | Claude2 (người mở rộng + kiểm thử) |
 |---|---|---|
-| Sở hữu file | `src/*.c`, `src/cpy.h`, `Makefile`, `lib/cpm.*`, `tools/cpm*` | `lib/*.cpy` (trừ `cpm.*`, `_prelude.cpy`, `_builtin_bases.cpy`), `tests/*`, `docs/*` (trừ file này), `editors/*` |
+| Sở hữu file | `src/*.c`, `src/cpy.h`, `Makefile`, `lib/cpm.*`, `tools/cpm*` | `lib/*.cpi` (trừ `cpm.*`, `_prelude.cpi`, `_builtin_bases.cpi`), `tests/*`, `docs/*` (trừ file này), `editors/*` |
 | Việc chính | interpreter/VM, native module, cpm, GC, traceback | stdlib còn thiếu, test, tài liệu, editor support, FFI phía cpy |
 | Review chéo | review diff của Claude2 trước khi gộp | chạy kiểm thử độc lập trên bản Claude1 giao, báo lỗi |
 

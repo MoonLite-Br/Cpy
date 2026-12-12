@@ -1,4 +1,4 @@
-# lib/ssl.cpy - a small client-side TLS layer, in the spirit of Python's
+# lib/ssl.cpi - a small client-side TLS layer, in the spirit of Python's
 # `ssl` module, over the native _ssl module (src/ssl_mod.c, OpenSSL).
 try:
     from _ssl import _wrap_socket

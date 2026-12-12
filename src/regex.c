@@ -1,5 +1,5 @@
 /* regex.c - `_re`: a backtracking regex engine with Python `re` semantics.
- * Patterns/subjects are decoded to code points. API (used by lib/re.cpy):
+ * Patterns/subjects are decoded to code points. API (used by lib/re.cpi):
  *   compile(pattern, flags) -> (id, ngroups, [(name, idx)...], flags)
  *   exec(id, s, pos, endpos, mode)  mode 0 search / 1 match / 2 fullmatch -> None | [s0,e0,s1,e1,...]
  *   execall(id, s, pos, endpos)     -> [[...], ...] successive non-overlapping matches

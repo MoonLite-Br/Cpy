@@ -1,4 +1,4 @@
-# lib/_prelude.cpy - loaded at startup. Methods/builtins that are easiest to
+# lib/_prelude.cpi - loaded at startup. Methods/builtins that are easiest to
 # write in cpy itself, registered into the native method tables.
 
 class code:
