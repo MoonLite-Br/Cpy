@@ -2,6 +2,8 @@
 #include <alloca.h>
 #include "cpy.h"
 #include <errno.h>
+#include <signal.h>
+#include <unistd.h>
 
 Env *g_globals, *g_benv;
 Dict *g_builtins, *g_modules;
@@ -15,8 +17,11 @@ static Value g_ret;
 Value g_ret_get(void) { return g_ret; }
 void g_ret_set(Value v) { g_ret = v; }
 static Class *C_BaseException;
-static char g_tb[4096];
-static int g_tb_len;
+typedef struct { char file[200]; char name[48]; int line; } TbFrame;
+#define TB_MAX 2000
+static TbFrame g_tbf[TB_MAX];
+static int g_tb_n;
+static int g_tb_len;      /* nonzero once a traceback has been captured for the exception in flight */
 static int g_raising;
 
 enum { ST_NONE = 0, ST_BREAK, ST_CONT, ST_RET };
@@ -69,18 +74,83 @@ Env *env_new_func(Env *parent, Env *globals, FuncDef *fd) {
 
 /* ------------------------------------------------------ exceptions */
 static void capture_tb(void) {
-  Frame *fs[64]; int nf = 0;
-  for (Frame *f = g_frame; f && nf < 64; f = f->prev) fs[nf++] = f;
-  int len = snprintf(g_tb, sizeof g_tb, "Traceback (most recent call last):\n");
-  for (int i = nf - 1; i >= 0 && len < (int)sizeof g_tb - 300; i--) {
-    int line = (i == 0) ? g_line : fs[i]->line;
-    len += snprintf(g_tb + len, sizeof g_tb - len, "  File \"%s\", line %d, in %s\n", fs[i]->file, line, fs[i]->name);
+  Frame *fs[TB_MAX]; int nf = 0;
+  for (Frame *f = g_frame; f && nf < TB_MAX; f = f->prev) fs[nf++] = f;
+  g_tb_n = 0;
+  for (int i = nf - 1; i >= 0; i--) {
+    TbFrame *t = &g_tbf[g_tb_n++];
+    snprintf(t->file, sizeof t->file, "%s", fs[i]->file ? fs[i]->file : "?");
+    snprintf(t->name, sizeof t->name, "%s", fs[i]->name ? fs[i]->name : "?");
+    t->line = (i == 0) ? g_line : fs[i]->line;
   }
-  if (nf == 0) { g_tb[0] = 0; len = 1; } /* no frames (e.g. syntax error): print no header */
-  g_tb_len = len;
+  g_tb_len = 1;
+}
+
+/* ---- pretty printing ---------------------------------------------------- */
+static int tb_color(void) {
+  if (getenv("NO_COLOR") && *getenv("NO_COLOR")) return 0;
+  const char *fc = getenv("FORCE_COLOR"); if (fc && *fc && strcmp(fc, "0")) return 1;
+  return isatty(2);
+}
+static int source_line(const char *file, int line, char *out, size_t cap) {
+  if (!file || file[0] == '<' || line < 1) return 0;
+  FILE *fp = fopen(file, "r"); if (!fp) return 0;
+  char buf[2048]; int cur = 0, ok = 0;
+  while (fgets(buf, sizeof buf, fp)) {
+    size_t l = strlen(buf);
+    if (l && buf[l - 1] != '\n' && !feof(fp)) { int c; while ((c = fgetc(fp)) != EOF && c != '\n') ; }
+    if (++cur == line) {
+      const char *p = buf; while (*p == ' ' || *p == '\t') p++;
+      snprintf(out, cap, "%s", p);
+      size_t k = strlen(out); while (k && (out[k - 1] == '\n' || out[k - 1] == '\r' || out[k - 1] == ' ')) out[--k] = 0;
+      ok = k > 0; break;
+    }
+  }
+  fclose(fp); return ok;
+}
+#define C_RST "\033[0m"
+#define C_DIM "\033[2m"
+#define C_BOLD "\033[1m"
+#define C_RED "\033[1;31m"
+#define C_CYAN "\033[36m"
+#define C_YEL "\033[33m"
+#define C_GRN "\033[32m"
+static void print_frame(const char *file, int line, const char *name, int col) {
+  char src[512];
+  if (col) fprintf(stderr, "  File " C_CYAN "\"%s\"" C_RST ", line " C_YEL "%d" C_RST "%s%s%s%s\n", file, line, name ? ", in " : "", name ? C_GRN : "", name ? name : "", name ? C_RST : "");
+  else fprintf(stderr, "  File \"%s\", line %d%s%s\n", file, line, name ? ", in " : "", name ? name : "");
+  if (source_line(file, line, src, sizeof src)) fprintf(stderr, col ? "    " C_DIM "%s" C_RST "\n" : "    %s\n", src);
+}
+static void print_traceback(int col) {
+  if (g_tb_n == 0) return;
+  fputs(col ? C_BOLD "Traceback (most recent call last):" C_RST "\n" : "Traceback (most recent call last):\n", stderr);
+  int i = 0;
+  while (i < g_tb_n) {
+    int j = i + 1;
+    while (j < g_tb_n && g_tbf[j].line == g_tbf[i].line && !strcmp(g_tbf[j].file, g_tbf[i].file) && !strcmp(g_tbf[j].name, g_tbf[i].name)) j++;
+    int rep = j - i;
+    int show = rep > 3 ? 3 : rep;
+    for (int k = 0; k < show; k++) print_frame(g_tbf[i].file, g_tbf[i].line, g_tbf[i].name, col);
+    if (rep > 3) fprintf(stderr, col ? C_DIM "  [Previous line repeated %d more time%s]" C_RST "\n" : "  [Previous line repeated %d more time%s]\n", rep - 3, rep - 3 == 1 ? "" : "s");
+    i = j;
+  }
 }
 
 void clear_traceback(void) { g_tb_len = 0; }
+
+/* Last-resort handler for SIGSEGV/SIGBUS: say where in the script we were (best effort, not async-signal-safe). */
+void crash_report(int sig) {
+  fflush(stdout);
+  extern int g_ffi_active;
+  if (g_ffi_active) fprintf(stderr, "\nFatal: %s inside a native ffi call (wrong function signature or bad pointer?).\n", sig == SIGBUS ? "bus error" : "segmentation fault");
+  else fprintf(stderr, "\nFatal: %s inside the cpy interpreter (this is a cpy bug%s).\n", sig == SIGBUS ? "bus error" : "segmentation fault",
+          g_depth > 500 ? ", possibly caused by very deep recursion" : "");
+  int n = 0;
+  for (Frame *f = g_frame; f && n < 12; f = f->prev, n++)
+    fprintf(stderr, "  at %s, line %d, in %s\n", f->file ? f->file : "?", f == g_frame ? g_line : f->line, f->name ? f->name : "?");
+  if (!g_ffi_active) fprintf(stderr, "Please report it with the script that triggers it.\n");
+  signal(sig, SIG_DFL); raise(sig);
+}
 
 void report_uncaught(Value exc) {
   fflush(stdout);
@@ -94,7 +164,7 @@ void report_uncaught(Value exc) {
     }
     exit(rc);
   }
-  if (g_tb_len) fputs(g_tb, stderr);
+  int col = tb_color();
   const char *cn = exc.t == T_INST ? ((Inst *)exc.o)->cls->name->s : type_name(exc);
   char msg[1024]; msg[0] = 0;
   Handler h; h.prev = g_handler; h.frame = g_frame; h.depth = g_depth; h.exc = V_none();
@@ -104,7 +174,19 @@ void report_uncaught(Value exc) {
     snprintf(msg, sizeof msg, "%s", s->s); odec(s);
   } else snprintf(msg, sizeof msg, "<error while printing exception>");
   g_handler = h.prev;
-  if (msg[0]) fprintf(stderr, "%s: %s\n", cn, msg); else fprintf(stderr, "%s\n", cn);
+  /* SyntaxError messages carry "(file, line N)": show them the way CPython does */
+  char sfile[400]; int sline = 0; char *paren = strstr(msg, " (");
+  if ((!strcmp(cn, "SyntaxError") || !strcmp(cn, "IndentationError") || !strcmp(cn, "TabError")) && paren) {
+    size_t ml = strlen(msg);
+    if (ml > 0 && msg[ml - 1] == ')') {
+      char *last = strrchr(paren, '(');
+      char *comma = last ? strstr(last, ", line ") : NULL;
+      if (last && comma) { size_t fl = (size_t)(comma - last - 1); if (fl < sizeof sfile) { memcpy(sfile, last + 1, fl); sfile[fl] = 0; sline = atoi(comma + 7); *last = 0; size_t k = strlen(msg); while (k && msg[k - 1] == ' ') msg[--k] = 0; } }
+    }
+  }
+  if (sline) print_frame(sfile, sline, NULL, col); else print_traceback(col);
+  if (col) { if (msg[0]) fprintf(stderr, C_RED "%s" C_RST ": %s\n", cn, msg); else fprintf(stderr, C_RED "%s" C_RST "\n", cn); }
+  else if (msg[0]) fprintf(stderr, "%s: %s\n", cn, msg); else fprintf(stderr, "%s\n", cn);
   g_tb_len = 0;
 }
 

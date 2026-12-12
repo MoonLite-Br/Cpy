@@ -168,6 +168,7 @@ void oom_rearm(void);
 void oom_fail(void);
 extern int g_oom_active;
 void *xmalloc(size_t n);
+void crash_report(int sig);
 void gc_track(void *o);
 void gc_untrack(Obj *o);
 int gc_collect(void);

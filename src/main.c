@@ -1,3 +1,4 @@
+#include <signal.h>
 /* main.c - command line driver: run files, -c code, stdin, and the REPL */
 #include <errno.h>
 #include <pthread.h>
@@ -122,6 +123,9 @@ static void set_script_dir(const char *path) {
 static void *real_main(void *unused) {
   (void)unused;
   int argc = g_argc; char **argv = g_argvp;
+  { static char altstk[65536]; stack_t ss; ss.ss_sp = altstk; ss.ss_size = sizeof altstk; ss.ss_flags = 0; sigaltstack(&ss, NULL);
+    struct sigaction sa; memset(&sa, 0, sizeof sa); sa.sa_handler = crash_report; sa.sa_flags = SA_ONSTACK | SA_NODEFER; sigemptyset(&sa.sa_mask);
+    sigaction(SIGSEGV, &sa, NULL); sigaction(SIGBUS, &sa, NULL); }
   { const char *nv = getenv("CPY_NOVM"); if (nv && *nv && strcmp(nv, "0")) g_vm_enabled = 0; }
   const char *code = NULL, *script = NULL, *modname = NULL; int i = 1, force_repl = 0;
   for (; i < argc; i++) {

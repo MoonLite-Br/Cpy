@@ -78,6 +78,7 @@ static int kind_of(Value v) {
 }
 
 /* call(addr, restype, [argtypes], [args]) */
+int g_ffi_active = 0;
 static Value f_call(ARGS) {
   UNUSED; chk("call", n, 4, 4);
   void *fp = (void *)(intptr_t)I(a[0], "call");
@@ -117,11 +118,12 @@ static Value f_call(ARGS) {
       iv[ni++] = x;
     }
   }
-  errno = 0;
+  errno = 0; g_ffi_active = 1;
   int64_t r = 0; double rd = 0;
   if (rk == K_F64) rd = ((FnD)fp)(iv[0], iv[1], iv[2], iv[3], iv[4], iv[5], dv[0], dv[1], dv[2], dv[3], dv[4], dv[5], dv[6], dv[7]);
   else if (rk == K_F32) rd = (double)((FnF)fp)(iv[0], iv[1], iv[2], iv[3], iv[4], iv[5], dv[0], dv[1], dv[2], dv[3], dv[4], dv[5], dv[6], dv[7]);
   else r = ((FnI)fp)(iv[0], iv[1], iv[2], iv[3], iv[4], iv[5], dv[0], dv[1], dv[2], dv[3], dv[4], dv[5], dv[6], dv[7]);
+  g_ffi_active = 0;
   for (int j = 0; j < ntmp; j++) free(tmp[j]);
   switch (rk) {
   case K_VOID: return V_none();
