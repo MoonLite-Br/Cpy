@@ -1275,7 +1275,7 @@ Value builtin_module(const char *name) {
     mod_val(m, "version", V_str("cpy " CPY_VERSION)); mod_val(m, "maxsize", V_int(INT64_MAX));
     mod_val(m, "platform", V_str("linux")); mod_val(m, "path", inc(get_sys_path())); mod_val(m, "modules", inc(V_obj(g_modules, T_DICT)));
     { Value vi[5] = {V_int(3), V_int(12), V_int(0), V_str("final"), V_int(0)}; Value t = V_tuple(vi, 5); decref(vi[3]); mod_val(m, "version_info", t); }
-    mod_val(m, "executable", V_str("cpy")); mod_val(m, "byteorder", V_str("little"));
+    { char eb[4096]; ssize_t en = readlink("/proc/self/exe", eb, sizeof eb - 1); if (en > 0) { eb[en] = 0; mod_val(m, "executable", V_str(eb)); } else mod_val(m, "executable", V_str("cpy")); } mod_val(m, "byteorder", V_str("little"));
     mod_fn(m, "getrecursionlimit", sys_getrec); mod_fn(m, "setrecursionlimit", sys_setrec);
     return m;
   }

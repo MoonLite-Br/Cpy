@@ -15,7 +15,8 @@ static void usage(void) {
        "       cpy -c \"code\"\n"
        "\n"
        "options:\n"
-       "  -c CODE       run CODE and exit\n"
+       "  -c CODE       run CODE and exit (extra args go to sys.argv)\n"
+       "  -m MODULE     import MODULE and call its main() (e.g. cpy -m cpm install)\n"
        "  -i            start the REPL even if stdin is not a terminal\n"
        "  --no-vm       run with the tree-walker only (same as CPY_NOVM=1)\n"
        "  -h, --help    show this help\n"
@@ -122,12 +123,17 @@ static void *real_main(void *unused) {
   (void)unused;
   int argc = g_argc; char **argv = g_argvp;
   { const char *nv = getenv("CPY_NOVM"); if (nv && *nv && strcmp(nv, "0")) g_vm_enabled = 0; }
-  const char *code = NULL, *script = NULL; int i = 1, force_repl = 0;
+  const char *code = NULL, *script = NULL, *modname = NULL; int i = 1, force_repl = 0;
   for (; i < argc; i++) {
     if (!strcmp(argv[i], "-h") || !strcmp(argv[i], "--help")) { usage(); return NULL; }
     if (!strcmp(argv[i], "-V") || !strcmp(argv[i], "--version")) { puts("cpy " CPY_VERSION); return NULL; }
     if (!strcmp(argv[i], "-i")) { force_repl = 1; continue; }
     if (!strcmp(argv[i], "--no-vm")) { g_vm_enabled = 0; continue; }
+    if (!strcmp(argv[i], "-m")) {
+      if (i + 1 >= argc) { fputs("cpy: -m needs a module name\n", stderr); g_exit_code = 2; return NULL; }
+      static char mcode[512]; snprintf(mcode, sizeof mcode, "import %s as __m\nif hasattr(__m, 'main'):\n    __m.main()\n", argv[i + 1]);
+      code = mcode; modname = argv[i + 1]; i += 2; break;
+    }
     if (!strcmp(argv[i], "-c")) {
       if (i + 1 >= argc) { fputs("cpy: -c needs an argument\n", stderr); g_exit_code = 2; return NULL; }
       code = argv[++i]; i++; break;
@@ -135,7 +141,12 @@ static void *real_main(void *unused) {
     if (argv[i][0] == '-' && argv[i][1]) { fprintf(stderr, "cpy: unknown option %s\n(try cpy --help)\n", argv[i]); g_exit_code = 2; return NULL; }
     script = argv[i]; break;
   }
-  if (code) { char *av[1] = {"-c"}; set_sys_argv(1, av); }
+  if (code) {
+    int rest = argc - i; if (rest < 0) rest = 0;
+    char **av = malloc(sizeof(char *) * (rest + 1)); av[0] = modname ? (char *)modname : "-c";
+    for (int k = 0; k < rest; k++) av[k + 1] = argv[i + k];
+    set_sys_argv(rest + 1, av);
+  }
   else if (script) set_sys_argv(argc - i, argv + i);
   else { char *av[1] = {""}; set_sys_argv(1, av); }
   interp_init();

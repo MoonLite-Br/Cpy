@@ -2147,6 +2147,21 @@ Value get_sys_path(void) {
   if (g_sys_path.t != T_LIST) g_sys_path = V_list_new();
   return g_sys_path;
 }
+/* cpi_modules/cpi.pth: one directory per line (relative to the cpi_modules dir), written by cpm */
+static void add_pth(List *l, const char *base) {
+  char path[2048]; snprintf(path, sizeof path, "%s/cpi.pth", base);
+  FILE *f = fopen(path, "r"); if (!f) return;
+  char line[2048];
+  while (fgets(line, sizeof line, f)) {
+    size_t n = strlen(line); while (n && (line[n - 1] == '\n' || line[n - 1] == '\r' || line[n - 1] == ' ')) line[--n] = 0;
+    if (!n || line[0] == '#') continue;
+    char full[4200];
+    if (line[0] == '/') snprintf(full, sizeof full, "%s", line); else snprintf(full, sizeof full, "%s/%s", base, line);
+    int dup = 0; for (int i = 0; i < l->len; i++) if (l->items[i].t == T_STR && !strcmp(((Str *)l->items[i].o)->s, full)) dup = 1;
+    if (!dup) list_append_own(l, V_str(full));
+  }
+  fclose(f);
+}
 void interp_setup_path(const char *dir) {
   Value pl = get_sys_path();
   List *l = (List *)pl.o;
@@ -2157,6 +2172,10 @@ void interp_setup_path(const char *dir) {
   const char *cp = getenv("CPY_PATH");
   if (cp) { char *cc = xstrdup(cp); char *sv_; for (char *tok = strtok_r(cc, ":", &sv_); tok; tok = strtok_r(NULL, ":", &sv_)) if (*tok) list_append_own(l, V_str(tok)); free(cc); }
   snprintf(g_script_dir, 1024, "%s", dir);
+  { char b[2048]; snprintf(b, sizeof b, "%s/cpi_modules", dir); add_pth(l, b); if (strcmp(dir, ".")) add_pth(l, "./cpi_modules"); }
+  { const char *ch = getenv("CPI_HOME"); char b[2048];
+    if (ch && *ch) snprintf(b, sizeof b, "%s/global", ch); else { const char *h = getenv("HOME"); snprintf(b, sizeof b, "%s/.cpi/global", h ? h : "."); }
+    add_pth(l, b); }
 }
 
 static int file_exists(const char *p) { FILE *f = fopen(p, "rb"); if (!f) return 0; fclose(f); return 1; }
