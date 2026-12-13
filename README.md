@@ -1,8 +1,4 @@
 <p align="center">
-  <img src="assets/banner.svg" alt="cpy — Python syntax, C speed" width="100%"/>
-</p>
-
-<p align="center">
   <strong>Python-compatible syntax. From-scratch C interpreter. One binary.</strong><br/>
   Classes, generators, async, networking — no CPython, no GC pauses, Termux-ready.
 </p>
