@@ -12,7 +12,7 @@ import random
 import subprocess
 import sys
 
-BIN = os.environ.get('CPY', os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'bin', 'cpy'))
+BIN=os.path.abspath(os.environ.get('CPY', os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'bin', 'cpy'))), '..', 'bin', 'cpy'))
 
 
 def gen(seed):

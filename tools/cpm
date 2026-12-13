@@ -3,4 +3,3 @@
 d=$(cd "$(dirname "$0")" && pwd)
 if [ -x "$d/../bin/cpy" ]; then exe="$d/../bin/cpy"; else exe=cpy; fi
 exec "$exe" -m cpm.cli "$@"
-

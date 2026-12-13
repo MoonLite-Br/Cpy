@@ -77,10 +77,6 @@ More samples in [`examples/`](examples/): algorithms, classes, word count, fib.
 
 ## Architecture
 
-<p align="center">
-  <img src="assets/architecture.svg" alt="cpy pipeline: source → parse → resolve → tree-walk / VM → runtime" width="100%"/>
-</p>
-
 1. **Lexer / parser** — builds an AST from Python-like source  
 2. **Resolver** — binds locals to fixed slots (no per-access dict lookup)  
 3. **Execution** — tree-walker by default; optional register bytecode VM on hot functions  
@@ -204,7 +200,6 @@ tests/            conformance + VM + net + async suites
 bench/            microbenchmarks
 selfhost/         cpy-in-cpy interpreter + AOT compiler sketch
 tools/            gen_stdlib.sh
-assets/           logos / diagrams
 .github/          CI (Linux x86_64, sanitizers)
 ```
 
@@ -224,6 +219,3 @@ make debug && CPY=./bin/cpy-asan ASAN_OPTIONS=detect_leaks=0 ./run_tests.sh
 
 ---
 
-<p align="center">
-  <img src="assets/logo.svg" alt="cpy" width="72"/>
-</p>
