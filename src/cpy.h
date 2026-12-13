@@ -21,7 +21,7 @@
 #include <setjmp.h>
 #include <ctype.h>
 
-#define CPY_VERSION "1.14.0"
+#define CPY_VERSION "1.14.1"
 #define MAX_PARAMS 32
 #define MAX_DEPTH 1000
 #define MAX_KW 16

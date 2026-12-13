@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.14.1
+
+- **Binary multi-call `cpm`:** when the executable is named/linked as `cpm`, it runs `cpm.cli` (same as `cpy -m cpm.cli`). Prebuilt Termux/Linux binaries can expose `cpm` via `ln -sf cpy $PREFIX/bin/cpm` without a separate script.
+
 ## 1.14.0
 
 - **Only `.cpi` is loaded now.** `import foo` ignores `foo.py`/`foo.cpy`, and the ModuleNotFoundError tells you to rename the file. Running a `.py`/`.cpy` script prints a warning.

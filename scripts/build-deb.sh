@@ -3,7 +3,7 @@
 #   ./scripts/build-deb.sh [version]
 set -e
 cd "$(dirname "$0")/.."
-VER="${1:-1.14.0}"
+VER="${1:-1.14.1}"
 TMP="${TMPDIR:-/tmp}/cpy-deb-$$"
 
 make clean 2>/dev/null || true

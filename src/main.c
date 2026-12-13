@@ -201,6 +201,27 @@ static void *real_main(void *unused) {
 #endif
   { const char *nv = getenv("CPY_NOVM"); if (nv && *nv && strcmp(nv, "0")) g_vm_enabled = 0; }
   const char *code = NULL, *script = NULL, *modname = NULL; int i = 1, force_repl = 0;
+  /* Multi-call: a single prebuilt binary can be installed/linked as `cpm`
+   * (like busybox). Behaves as `cpy -m cpm.cli ...` so Termux users who only
+   * download cpy-termux-arm64.bin still get a real `cpm` command via:
+   *   ln -sf cpy $PREFIX/bin/cpm
+   */
+  {
+    const char *prog = (argv[0] && argv[0][0]) ? argv[0] : "cpy";
+    const char *base = strrchr(prog, '/');
+    base = base ? base + 1 : prog;
+    if (!strcmp(base, "cpm")) {
+      static char mcode[128];
+      snprintf(mcode, sizeof mcode,
+               "import cpm.cli as __m\n"
+               "if hasattr(__m, 'main'):\n"
+               "    __m.main()\n");
+      code = mcode;
+      modname = "cpm";
+      i = 1; /* argv[1..] become sys.argv[1:] */
+      goto after_cli_opts;
+    }
+  }
   for (; i < argc; i++) {
     if (!strcmp(argv[i], "--no-color")) { g_color_mode = 2; continue; }
     if (!strcmp(argv[i], "--color") || !strcmp(argv[i], "--color=always")) { g_color_mode = 1; continue; }
@@ -227,6 +248,7 @@ static void *real_main(void *unused) {
     }
     script = argv[i]; break;
   }
+after_cli_opts:
   if (code) {
     int rest = argc - i; if (rest < 0) rest = 0;
     char **av = malloc(sizeof(char *) * (rest + 1)); av[0] = modname ? (char *)modname : "-c";
