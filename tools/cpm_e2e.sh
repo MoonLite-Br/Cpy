@@ -39,3 +39,4 @@ echo "--- scripts"; printf '{"name":"app2","version":"0.1.0","scripts":{"hi":"ec
 echo "--- github spec parse only (no network)"; $CPY -c "from cpm import manifest; d=manifest.parse_dep('x','github:a/b#v1'); print(d.owner,d.repo,d.ref)"
 echo "--- pack determinism"; cd $S/src/greet-1.0.0; $CPM pack --out $S/o1 | tail -1; $CPM pack --out $S/o2 | tail -1
 echo "DONE $S"
+
