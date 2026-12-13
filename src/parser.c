@@ -7,6 +7,7 @@ typedef struct { Str **v; int n, cap; } StrVec;
 static Token *T;          /* current token array */
 static int P;             /* current position */
 static const char *G_file;
+static const char *G_src;   /* source text of the program being parsed (for error columns) */
 static FuncDef *cur_fd;   /* function being parsed (for global/nonlocal) */
 
 static void nv_push(NodeVec *nv, Node *n) {
@@ -23,12 +24,13 @@ static Node *new_node(int k, int line) {
   n->mc_type = -1;  /* no real type tag is negative -- see cpy.h's mc_type comment */
   return n;
 }
+static Node *m_call_fwd(const char *fn, int line, int na, Node **args);
 static Node *mk_name(Str *s, int line) { Node *n = new_node(N_NAME, line); n->s = s; return n; }
 
 static void perr(const char *fmt, ...) __attribute__((noreturn, format(printf, 1, 2)));
 static void perr(const char *fmt, ...) {
   char m[256]; va_list ap; va_start(ap, fmt); vsnprintf(m, sizeof m, fmt, ap); va_end(ap);
-  throw_error("SyntaxError", "%s (%s, line %d)", m, G_file, T[P].line);
+  throw_error("SyntaxError", "%s (%s, line %d, col %d)", m, G_file, T[P].line, G_src ? src_column(G_src, T[P].off) : 1);
 }
 
 static Token *tok(void) { return &T[P]; }
@@ -70,13 +72,13 @@ static void parse_stmt(NodeVec *out);
 /* ------------------------------------------------------ f-strings */
 static Node *parse_expr_string(const char *s, int len, int line) {
   char *tmp = xmalloc(len + 3); tmp[0] = '('; memcpy(tmp + 1, s, len); tmp[len + 1] = ')'; tmp[len + 2] = 0;
-  int nt; Token *saveT = T; int saveP = P;
+  int nt; Token *saveT = T; int saveP = P; const char *saveSrc = G_src; G_src = NULL;
   Token *toks = lex(tmp, G_file, &nt);
   for (int i = 0; i < nt; i++) toks[i].line = line;
   T = toks; P = 0;
   Node *e = parse_testlist();
   if (T[P].k != TK_NEWLINE && T[P].k != TK_EOF) perr("invalid syntax in f-string expression");
-  T = saveT; P = saveP; free(tmp);
+  T = saveT; P = saveP; G_src = saveSrc; free(tmp);
   return e;
 }
 
@@ -443,7 +445,11 @@ static Node *parse_atom(void) {
     else n->val = V_int(t->i);
     return n;
   }
-  case TK_FLOAT: { P++; Node *n = new_node(N_CONST, line); n->val = V_float(t->d); return n; }
+  case TK_FLOAT: {
+    P++; Node *n = new_node(N_CONST, line); n->val = V_float(t->d);
+    if (t->raw == -1) { Node *args[2]; args[0] = new_node(N_CONST, line); args[0]->val = V_float(0.0); args[1] = n; return m_call_fwd("complex", line, 2, args); }   /* 4j -> complex(0.0, 4.0) */
+    return n;
+  }
   case TK_STR: case TK_FSTR: {
     NodeVec parts = {0};
     Buf lit; buf_init(&lit);
@@ -758,6 +764,7 @@ static Node *m_call(const char *fn, int line, int na, Node **args) {
   c->v = xmalloc((na ? na : 1) * sizeof(Node *)); for (int i = 0; i < na; i++) c->v[i] = args[i];
   c->nv = na; c->v2 = NULL; c->nv2 = 0; c->names = NULL; return c;
 }
+static Node *m_call_fwd(const char *fn, int line, int na, Node **args) { return m_call(fn, line, na, args); }
 static Node *m_and(Node *a, Node *b, int line) { Node *n = new_node(N_AND, line); n->a = a; n->b = b; return n; }
 static Node *m_or(Node *a, Node *b, int line) { Node *n = new_node(N_OR, line); n->a = a; n->b = b; return n; }
 static Node *m_cmp(int op, Node *l, Node *r, int line) {
@@ -1049,14 +1056,14 @@ static void parse_stmt(NodeVec *out) {
 
 Node **parse_program(const char *src, const char *file, int *n) {
   int nt;
-  Token *saveT = T; int saveP = P; const char *saveF = G_file; FuncDef *saveFd = cur_fd;
-  T = lex(src, file, &nt); P = 0; G_file = file; cur_fd = NULL; pdepth = 0;
+  Token *saveT = T; int saveP = P; const char *saveF = G_file; const char *saveS = G_src; FuncDef *saveFd = cur_fd;
+  T = lex(src, file, &nt); P = 0; G_file = file; G_src = src; cur_fd = NULL; pdepth = 0;
   NodeVec out = {0};
   while (T[P].k != TK_EOF) {
     if (T[P].k == TK_NEWLINE) { P++; continue; }
     parse_stmt(&out);
   }
-  T = saveT; P = saveP; G_file = saveF; cur_fd = saveFd;
+  T = saveT; P = saveP; G_file = saveF; G_src = saveS; cur_fd = saveFd;
   *n = out.n;
   resolve_program(out.v, out.n);
   return out.v;

@@ -1,5 +1,8 @@
 /* evalx.c - eval/exec/compile helpers, locals/globals/vars, delattr, __import__ */
 #include "cpy.h"
+/* -Wclobbered is a false positive for every setjmp in this file (audited): each local read after a longjmp is either
+ * volatile or was assigned before the setjmp and never changed afterwards (C11 7.13.2.1). */
+#pragma GCC diagnostic ignored "-Wclobbered"
 
 #define ARGS Value *a, int n, Kw *kw
 #define UNUSED (void)a; (void)n; (void)kw

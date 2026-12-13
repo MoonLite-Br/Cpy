@@ -8,8 +8,14 @@ import socket
 import ssl as _ssl
 
 
-class URLError(Exception):
-    pass
+class URLError(OSError):
+    """Network-level failure. For connection problems `.reason` is the underlying OSError."""
+    def __init__(self, reason=None, *rest):
+        OSError.__init__(self, reason, *rest)
+        self.reason = reason
+
+    def __str__(self):
+        return "<urlopen error %s>" % (self.reason,)
 
 
 class HTTPError(URLError):
@@ -20,6 +26,9 @@ class HTTPError(URLError):
         self.msg = msg
         self.headers = headers
         self.body = body
+
+    def __str__(self):
+        return "HTTP Error %s: %s" % (self.code, self.msg)
 
 
 class Response:
@@ -250,7 +259,10 @@ def _connect(scheme, host, port, timeout):
     if proxy:
         raw = _tunnel(proxy, host, port, timeout)
     else:
-        raw = socket.create_connection((host, port), timeout=timeout)
+        try:
+            raw = socket.create_connection((host, port), timeout=timeout)
+        except OSError as e:
+            raise URLError(e)
     if scheme == "https":
         try:
             return _ssl.wrap_socket(raw, server_hostname=host)

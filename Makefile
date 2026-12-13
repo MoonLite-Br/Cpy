@@ -60,7 +60,7 @@ $(BIN): $(SRC) src/cpy.h
 
 debug:
 	@mkdir -p bin
-	$(CC) -g -O0 -fsanitize=address,undefined -Wall -Wextra -Wno-unused-parameter -Wno-misleading-indentation -std=gnu11 $(if $(filter 1,$(HAVE_OPENSSL)),-DCPY_HAVE_OPENSSL) $(if $(filter 1,$(HAVE_UCONTEXT)),-DCPY_HAVE_UCONTEXT,$(if $(filter 1,$(HAVE_SIGALT)),-DCPY_HAVE_SIGALT)) -o bin/cpy-asan $(SRC) $(LDLIBS)
+	$(CC) -g -O0 -fsanitize=address,undefined -Wall -Wextra -Wno-unused-parameter -Wno-misleading-indentation -std=gnu11 $(if $(filter 1,$(HAVE_OPENSSL)),-DCPY_HAVE_OPENSSL) $(if $(filter 1,$(HAVE_UCONTEXT)),-DCPY_HAVE_UCONTEXT,$(if $(filter 1,$(HAVE_SIGALT)),-DCPY_HAVE_SIGALT)) $(if $(filter 1,$(HAVE_ZLIB)),-DCPY_HAVE_ZLIB) -o bin/cpy-asan $(SRC) $(LDLIBS)
 
 RTSRC := $(filter-out src/main.c,$(SRC))
 RTOBJ := $(RTSRC:src/%.c=build/%.o)

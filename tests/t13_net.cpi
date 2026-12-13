@@ -19,8 +19,9 @@ try:
 except ConnectionRefusedError as e:
     print("refused:", type(e).__name__)
 
+# hermetic: nothing listens on 127.0.0.1:1, so this fails the same way with or without OpenSSL
 try:
-    urllib.get("https://example.com")
+    urllib.get("https://127.0.0.1:1/")
 except urllib.URLError as e:
     print("https blocked as expected")
 

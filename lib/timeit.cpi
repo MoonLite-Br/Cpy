@@ -1,0 +1,55 @@
+# timeit - measure execution time of small snippets
+import time
+import sys
+
+default_timer = time.perf_counter
+
+class Timer:
+    def __init__(self, stmt='pass', setup='pass', timer=default_timer, globals=None):
+        self.timer = timer
+        self._globals = globals if globals is not None else {}
+        self._stmt = stmt
+        self._setup = setup
+
+    def _run(self, number):
+        g = dict(self._globals)
+        stmt = self._stmt
+        setup = self._setup
+        if callable(setup):
+            setup()
+        else:
+            exec(setup, g)
+        if callable(stmt):
+            t0 = self.timer()
+            for _ in range(number):
+                stmt()
+            return self.timer() - t0
+        code = compile(stmt, '<timeit>', 'exec')
+        t0 = self.timer()
+        for _ in range(number):
+            exec(code, g)
+        return self.timer() - t0
+
+    def timeit(self, number=1000000):
+        return self._run(number)
+
+    def repeat(self, repeat=5, number=1000000):
+        return [self._run(number) for _ in range(repeat)]
+
+    def autorange(self, callback=None):
+        i = 1
+        while True:
+            for j in 1, 2, 5:
+                number = i * j
+                t = self.timeit(number)
+                if callback:
+                    callback(number, t)
+                if t >= 0.2:
+                    return (number, t)
+            i *= 10
+
+def timeit(stmt='pass', setup='pass', timer=default_timer, number=1000000, globals=None):
+    return Timer(stmt, setup, timer, globals).timeit(number)
+
+def repeat(stmt='pass', setup='pass', timer=default_timer, repeat=5, number=1000000, globals=None):
+    return Timer(stmt, setup, timer, globals).repeat(repeat, number)

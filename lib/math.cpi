@@ -88,3 +88,22 @@ def ceil(x):
 
 def fma(x, y, z):
     return x * y + z
+
+# CPython raises OverflowError("math range error") when a finite argument overflows
+def _ovf(name):
+    raw = getattr(_math, name)
+    def f(*a):
+        r = raw(*a)
+        if (r == inf or r == -inf) and all(not (isinstance(x, float) and (x == inf or x == -inf)) for x in a):
+            raise OverflowError('math range error')
+        return r
+    f.__name__ = name
+    return f
+
+exp = _ovf('exp')
+sinh = _ovf('sinh')
+cosh = _ovf('cosh')
+expm1 = _ovf('expm1')
+pow = _ovf('pow')
+ldexp = _ovf('ldexp')
+exp2 = _ovf('exp2')

@@ -772,3 +772,188 @@ for _n, _f in (('_m_seq', _m_seq), ('_m_map', _m_map), ('_m_rest', _m_rest), ('_
                ('_m_get', _m_get), ('_m_has_pos', _m_has_pos), ('_m_attr', _m_attr)):
     _regbuiltin(_n, _f)
 _regbuiltin('_mk_bytes', _mk_bytes)
+
+# ---------------------------------------------------------------- complex
+import _math as __cm
+
+def __cfmt(x):
+    if x != x:
+        return 'nan'
+    if x == float('inf'):
+        return 'inf'
+    if x == float('-inf'):
+        return '-inf'
+    s = repr(float(x))
+    if s.endswith('.0'):
+        s = s[:-2]
+    return s
+
+class complex:
+    __slots__ = ('real', 'imag')
+    def __init__(self, real=0, imag=0):
+        if isinstance(real, str):
+            if imag != 0:
+                raise TypeError("complex() can't take second arg if first is a string")
+            real, imag = complex.__parse(real)
+        elif isinstance(real, complex):
+            if isinstance(imag, complex):
+                real, imag = real.real - imag.imag, real.imag + imag.real
+            else:
+                real, imag = real.real, real.imag + imag
+        elif isinstance(imag, complex):
+            real, imag = real - imag.imag, imag.real
+        elif hasattr(real, '__complex__'):
+            c = real.__complex__()
+            real, imag = c.real, c.imag + imag
+        elif not isinstance(real, (int, float, bool)) or not isinstance(imag, (int, float, bool)):
+            raise TypeError("complex() first argument must be a string or a number, not '%s'" % type(real).__name__)
+        object.__setattr__(self, 'real', float(real))
+        object.__setattr__(self, 'imag', float(imag))
+    @staticmethod
+    def __parse(s):
+        t = s.strip()
+        if t.startswith('(') and t.endswith(')'):
+            t = t[1:-1].strip()
+        if not t or ' ' in t:
+            raise ValueError('complex() arg is a malformed string')
+        try:
+            if t[-1] in 'jJ':
+                body = t[:-1]
+                i = max(body.rfind('+'), body.rfind('-'))
+                while i > 0 and body[i - 1] in 'eE':
+                    j = max(body.rfind('+', 0, i), body.rfind('-', 0, i))
+                    i = j
+                if i <= 0:
+                    im = body if body not in ('', '+', '-') else body + '1'
+                    return 0.0, float(im)
+                re_, im = body[:i], body[i:]
+                if im in ('+', '-'):
+                    im += '1'
+                return float(re_), float(im)
+            return float(t), 0.0
+        except ValueError:
+            raise ValueError('complex() arg is a malformed string')
+    def __setattr__(self, k, v):
+        raise AttributeError("readonly attribute")
+    def conjugate(self):
+        return complex(self.real, -self.imag)
+    def __complex__(self):
+        return self
+    def __repr__(self):
+        im = self.imag
+        neg = __cm.copysign(1.0, im) < 0 or (im != im and False)
+        if self.real == 0.0 and __cm.copysign(1.0, self.real) > 0:
+            return __cfmt(im) + 'j'
+        sign = '-' if neg else '+'
+        a = __cfmt(abs(im)) if im == im else 'nan'
+        return '(' + __cfmt(self.real) + sign + a + 'j)'
+    __str__ = __repr__
+    def __format__(self, spec):
+        if not spec:
+            return repr(self)
+        r = format(self.real, spec)
+        i = format(self.imag, spec)
+        if not i.startswith('-'):
+            i = '+' + i
+        return r + i + 'j'
+    def __eq__(self, o):
+        if isinstance(o, complex):
+            return self.real == o.real and self.imag == o.imag
+        if isinstance(o, (int, float)):
+            return self.imag == 0.0 and self.real == o
+        return NotImplemented
+    def __ne__(self, o):
+        r = self.__eq__(o)
+        return r if r is NotImplemented else not r
+    def __hash__(self):
+        if self.imag == 0.0:
+            return hash(self.real)
+        return hash((self.real, self.imag))
+    def __bool__(self):
+        return self.real != 0.0 or self.imag != 0.0
+    def __neg__(self):
+        return complex(-self.real, -self.imag)
+    def __pos__(self):
+        return self
+    def __abs__(self):
+        return __cm.hypot(self.real, self.imag)
+    @staticmethod
+    def __c(o):
+        if isinstance(o, complex):
+            return o
+        if isinstance(o, (int, float)):
+            return complex(o, 0)
+        return None
+    def __add__(self, o):
+        o = complex.__c(o)
+        if o is None: return NotImplemented
+        return complex(self.real + o.real, self.imag + o.imag)
+    __radd__ = __add__
+    def __sub__(self, o):
+        o = complex.__c(o)
+        if o is None: return NotImplemented
+        return complex(self.real - o.real, self.imag - o.imag)
+    def __rsub__(self, o):
+        o = complex.__c(o)
+        if o is None: return NotImplemented
+        return complex(o.real - self.real, o.imag - self.imag)
+    def __mul__(self, o):
+        o = complex.__c(o)
+        if o is None: return NotImplemented
+        return complex(self.real * o.real - self.imag * o.imag, self.real * o.imag + self.imag * o.real)
+    __rmul__ = __mul__
+    def __truediv__(self, o):
+        o = complex.__c(o)
+        if o is None: return NotImplemented
+        a, b, c, d = self.real, self.imag, o.real, o.imag
+        if c == 0.0 and d == 0.0:
+            raise ZeroDivisionError('division by zero')
+        if abs(c) >= abs(d):
+            r = d / c
+            den = c + d * r
+            return complex((a + b * r) / den, (b - a * r) / den)
+        r = c / d
+        den = c * r + d
+        return complex((a * r + b) / den, (b * r - a) / den)
+    def __rtruediv__(self, o):
+        o = complex.__c(o)
+        if o is None: return NotImplemented
+        return o.__truediv__(self)
+    def __pow__(self, o, mod=None):
+        if mod is not None:
+            raise ValueError('complex modulo')
+        o = complex.__c(o)
+        if o is None: return NotImplemented
+        if o.imag == 0.0 and o.real == int(o.real) and abs(o.real) <= 100:
+            n = int(o.real)
+            if n == 0:
+                return complex(1, 0)
+            base = self if n > 0 else complex(1, 0) / self
+            n = abs(n)
+            r = complex(1, 0)
+            while n:
+                if n & 1:
+                    r = r * base
+                base = base * base
+                n >>= 1
+            return r
+        if self.real == 0.0 and self.imag == 0.0:
+            if o.imag != 0.0 or o.real < 0:
+                raise ZeroDivisionError('zero to a negative or complex power')
+            return complex(0, 0)
+        vabs = abs(self)
+        len_ = __cm.pow(vabs, o.real)
+        at = __cm.atan2(self.imag, self.real)
+        phase = at * o.real
+        if o.imag != 0.0:
+            len_ = len_ / __cm.exp(at * o.imag)
+            phase += o.imag * __cm.log(vabs)
+        return complex(len_ * __cm.cos(phase), len_ * __cm.sin(phase))
+    def __rpow__(self, o):
+        o = complex.__c(o)
+        if o is None: return NotImplemented
+        return o.__pow__(self)
+    def __getnewargs__(self):
+        return (self.real, self.imag)
+
+_regbuiltin('complex', complex)

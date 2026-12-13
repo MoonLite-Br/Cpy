@@ -21,7 +21,7 @@
 #include <setjmp.h>
 #include <ctype.h>
 
-#define CPY_VERSION "1.13.11"
+#define CPY_VERSION "1.14.0"
 #define MAX_PARAMS 32
 #define MAX_DEPTH 1000
 #define MAX_KW 16
@@ -142,7 +142,8 @@ struct FuncDef {
 /* ---------------------------------------------------------- lexer */
 typedef enum { TK_EOF, TK_NEWLINE, TK_INDENT, TK_DEDENT, TK_NAME, TK_INT, TK_FLOAT,
                TK_STR, TK_FSTR, TK_OP } TokKind;
-typedef struct Token { TokKind k; int line; char *text; int len; int raw; int64_t i; double d; } Token;
+typedef struct Token { TokKind k; int line; char *text; int len; int raw; int64_t i; double d; int off; } Token;   /* off = byte offset of the token start in the source */
+int src_column(const char *src, int off);   /* 1-based column (in characters) of byte offset off within its line */
 Token *lex(const char *src, const char *file, int *ntok);
 char *decode_escapes(const char *s, int len, int *outlen);
 
@@ -169,6 +170,9 @@ void oom_fail(void);
 extern int g_oom_active;
 void *xmalloc(size_t n);
 void crash_report(int sig);
+extern int g_color_mode;
+int cpy_color(int fd);
+void set_error_source(const char *name, const char *src);
 void gc_track(void *o);
 void gc_untrack(Obj *o);
 int gc_collect(void);

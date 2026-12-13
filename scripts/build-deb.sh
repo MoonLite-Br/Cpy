@@ -3,7 +3,7 @@
 #   ./scripts/build-deb.sh [version]
 set -e
 cd "$(dirname "$0")/.."
-VER="${1:-1.13.111}"
+VER="${1:-1.14.0}"
 TMP="${TMPDIR:-/tmp}/cpy-deb-$$"
 
 make clean 2>/dev/null || true
@@ -17,6 +17,8 @@ install -m 0755 bin/cpy "$TMP/usr/bin/cpy"
 cp -a selfhost/. "$TMP/usr/share/cpy/selfhost/"
 printf '#!/bin/sh\nexec /usr/bin/cpy /usr/share/cpy/selfhost/aotc.cpi "$@"\n' > "$TMP/usr/bin/aotc"
 chmod 0755 "$TMP/usr/bin/aotc"
+printf '#!/bin/sh\nexec /usr/bin/cpy -m cpm.cli "$@"\n' > "$TMP/usr/bin/cpm"
+chmod 0755 "$TMP/usr/bin/cpm"
 
 cp LICENSE "$TMP/usr/share/doc/cpy/copyright" 2>/dev/null || true
 printf 'cpy (%s-1) unstable; urgency=medium\n\n  * Package upstream %s\n\n -- moonlite-admin <moonlite-admin@users.noreply.github.com>  %s\n' \

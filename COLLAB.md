@@ -14,7 +14,7 @@ Mục tiêu: chia việc song song, bàn giao bằng patch, kiểm thử chéo �
 
 ## 1. Hiện trạng (Claude1 bàn giao)
 
-- Repo: `cpy-1.12.0`, version `1.13.0-dev`. Mốc đã export: `cpy-1.13.0-dev-M7.tar.gz`.
+- Repo: `cpy-1.12.0`, version `1.13.0-dev`. Mốc đã export: `cpy-1.13.0 (xem CHANGELOG)`.
 - Đã có: regex (`_re`), hashlib/hmac/zlib/struct/base64, os/subprocess/shutil/tempfile/pathlib, tarfile/zipfile/gzip, HTTP(S) client binary-safe, OpenSSL/zlib tự dò.
 - Đổi hướng: không cần giống Python 100%, đuôi file **`.cpi`** (ưu tiên `.cpi` > `.cpi` > `.py`).
 - **cpm** (quản lý gói): mới dựng, chạy end-to-end với registry tĩnh local (`sh tools/cpm_e2e.sh`). Đang sửa: `dict(os.environ)` lỗi (`dict()` C chưa nhận object có `keys()`), `cpm run` bị ảnh hưởng.

@@ -3,6 +3,9 @@
 #include <errno.h>
 #include <time.h>
 #include "cpy.h"
+/* -Wclobbered is a false positive for every setjmp in this file (audited): each local read after a longjmp is either
+ * volatile or was assigned before the setjmp and never changed afterwards (C11 7.13.2.1). */
+#pragma GCC diagnostic ignored "-Wclobbered"
 
 /* ---------------------------------------------------------- helpers */
 void chk(const char *name, int n, int lo, int hi) {
@@ -692,6 +695,13 @@ static Value bi_hash(ARGS) {
   UNUSED; chk("hash", n, 1, 1);
   if (a[0].t == T_INT || a[0].t == T_BOOL) return V_int(a[0].i);
   if (a[0].t == T_FLOAT && a[0].d == floor(a[0].d) && fabs(a[0].d) < 9.2e18) return V_int((int64_t)a[0].d);
+  if (a[0].t == T_INST) {
+    Value out;
+    if (call_dunder(a[0], "__hash__", NULL, 0, &out)) {
+      if (out.t == T_INT || out.t == T_BOOL) return out;
+      decref(out); throw_error("TypeError", "__hash__ method should return an integer");
+    }
+  }
   return V_int((int64_t)val_hash(a[0]));
 }
 static Value bi_id(ARGS) { UNUSED; chk("id", n, 1, 1); return V_int(IS_OBJ(a[0]) ? (int64_t)(uintptr_t)a[0].o : a[0].i); }

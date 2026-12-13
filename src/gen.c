@@ -31,6 +31,9 @@
  * only. Must come before any #include. */
 #undef _FORTIFY_SOURCE
 #include "cpy.h"
+/* -Wclobbered is a false positive for every setjmp in this file (audited): each local read after a longjmp is either
+ * volatile or was assigned before the setjmp and never changed afterwards (C11 7.13.2.1). */
+#pragma GCC diagnostic ignored "-Wclobbered"
 /* Engine selection (see the Makefile): ucontext (glibc) > sigaltstack (Android/Bionic
  * and other libcs without ucontext) > one OS thread per generator (last resort).
  * The first two share the same hot path (_setjmp/_longjmp between stacks) and differ

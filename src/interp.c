@@ -1,6 +1,9 @@
 /* interp.c - tree-walking evaluator: scopes, calls, classes, exceptions, imports */
 #include <alloca.h>
 #include "cpy.h"
+/* -Wclobbered is a false positive for every setjmp in this file (audited): each local read after a longjmp is either
+ * volatile or was assigned before the setjmp and never changed afterwards (C11 7.13.2.1). */
+#pragma GCC diagnostic ignored "-Wclobbered"
 #include <errno.h>
 #include <signal.h>
 #include <unistd.h>
@@ -87,24 +90,44 @@ static void capture_tb(void) {
 }
 
 /* ---- pretty printing ---------------------------------------------------- */
-static int tb_color(void) {
+int g_color_mode = 0;   /* 0 = auto, 1 = always (--color), 2 = never (--no-color) */
+int cpy_color(int fd) {
+  if (g_color_mode == 1) return 1;
+  if (g_color_mode == 2) return 0;
   if (getenv("NO_COLOR") && *getenv("NO_COLOR")) return 0;
-  const char *fc = getenv("FORCE_COLOR"); if (fc && *fc && strcmp(fc, "0")) return 1;
-  return isatty(2);
+  const char *fc = getenv("FORCE_COLOR"); if (fc && *fc) return strcmp(fc, "0") != 0;
+  const char *t = getenv("TERM"); if (t && !strcmp(t, "dumb")) return 0;
+  return isatty(fd);
 }
-static int source_line(const char *file, int line, char *out, size_t cap) {
-  if (!file || file[0] == '<' || line < 1) return 0;
+static int tb_color(void) { return cpy_color(2); }
+static char *g_err_src_name, *g_err_src;
+void set_error_source(const char *name, const char *src) {   /* remember <string>/<stdin> text so errors can show the offending line */
+  free(g_err_src_name); free(g_err_src);
+  g_err_src_name = xstrdup(name); g_err_src = xstrdup(src);
+}
+static int fmt_src_line(const char *buf, char *out, size_t cap, int *indent) {
+  const char *p = buf; int ind = 0; while (*p == ' ' || *p == '\t') { p++; ind++; }
+  size_t pl = strlen(p); if (pl >= cap) pl = cap - 1; memcpy(out, p, pl); out[pl] = 0;
+  size_t k = strlen(out); while (k && (out[k - 1] == '\n' || out[k - 1] == '\r' || out[k - 1] == ' ')) out[--k] = 0;
+  if (indent) *indent = ind;
+  return k > 0;
+}
+static int source_line(const char *file, int line, char *out, size_t cap, int *indent) {
+  if (!file || line < 1) return 0;
+  if (g_err_src && g_err_src_name && !strcmp(file, g_err_src_name)) {
+    const char *p = g_err_src; int cur = 1;
+    while (cur < line && *p) { const char *nl = strchr(p, '\n'); if (!nl) return 0; p = nl + 1; cur++; }
+    if (cur != line) return 0;
+    char tmp[2048]; size_t l = strcspn(p, "\n"); if (l >= sizeof tmp) l = sizeof tmp - 1; memcpy(tmp, p, l); tmp[l] = 0;
+    return fmt_src_line(tmp, out, cap, indent);
+  }
+  if (file[0] == '<') return 0;
   FILE *fp = fopen(file, "r"); if (!fp) return 0;
   char buf[2048]; int cur = 0, ok = 0;
   while (fgets(buf, sizeof buf, fp)) {
     size_t l = strlen(buf);
     if (l && buf[l - 1] != '\n' && !feof(fp)) { int c; while ((c = fgetc(fp)) != EOF && c != '\n') ; }
-    if (++cur == line) {
-      const char *p = buf; while (*p == ' ' || *p == '\t') p++;
-      snprintf(out, cap, "%s", p);
-      size_t k = strlen(out); while (k && (out[k - 1] == '\n' || out[k - 1] == '\r' || out[k - 1] == ' ')) out[--k] = 0;
-      ok = k > 0; break;
-    }
+    if (++cur == line) { ok = fmt_src_line(buf, out, cap, indent); break; }
   }
   fclose(fp); return ok;
 }
@@ -115,11 +138,17 @@ static int source_line(const char *file, int line, char *out, size_t cap) {
 #define C_CYAN "\033[36m"
 #define C_YEL "\033[33m"
 #define C_GRN "\033[32m"
-static void print_frame(const char *file, int line, const char *name, int col) {
-  char src[512];
+static void print_frame(const char *file, int line, const char *name, int col, int scol) {
+  char src[512]; int indent = 0;
   if (col) fprintf(stderr, "  File " C_CYAN "\"%s\"" C_RST ", line " C_YEL "%d" C_RST "%s%s%s%s\n", file, line, name ? ", in " : "", name ? C_GRN : "", name ? name : "", name ? C_RST : "");
   else fprintf(stderr, "  File \"%s\", line %d%s%s\n", file, line, name ? ", in " : "", name ? name : "");
-  if (source_line(file, line, src, sizeof src)) fprintf(stderr, col ? "    " C_DIM "%s" C_RST "\n" : "    %s\n", src);
+  if (source_line(file, line, src, sizeof src, &indent)) {
+    fprintf(stderr, col ? "    " C_DIM "%s" C_RST "\n" : "    %s\n", src);
+    if (scol > indent) {          /* caret under the offending column (syntax errors) */
+      int sp = scol - 1 - indent; if (sp > (int)strlen(src)) sp = (int)strlen(src);
+      fprintf(stderr, "    %*s%s^%s\n", sp, "", col ? C_RED : "", col ? C_RST : "");
+    }
+  }
 }
 static void print_traceback(int col) {
   if (g_tb_n == 0) return;
@@ -130,7 +159,7 @@ static void print_traceback(int col) {
     while (j < g_tb_n && g_tbf[j].line == g_tbf[i].line && !strcmp(g_tbf[j].file, g_tbf[i].file) && !strcmp(g_tbf[j].name, g_tbf[i].name)) j++;
     int rep = j - i;
     int show = rep > 3 ? 3 : rep;
-    for (int k = 0; k < show; k++) print_frame(g_tbf[i].file, g_tbf[i].line, g_tbf[i].name, col);
+    for (int k = 0; k < show; k++) print_frame(g_tbf[i].file, g_tbf[i].line, g_tbf[i].name, col, 0);
     if (rep > 3) fprintf(stderr, col ? C_DIM "  [Previous line repeated %d more time%s]" C_RST "\n" : "  [Previous line repeated %d more time%s]\n", rep - 3, rep - 3 == 1 ? "" : "s");
     i = j;
   }
@@ -175,16 +204,16 @@ void report_uncaught(Value exc) {
   } else snprintf(msg, sizeof msg, "<error while printing exception>");
   g_handler = h.prev;
   /* SyntaxError messages carry "(file, line N)": show them the way CPython does */
-  char sfile[400]; int sline = 0; char *paren = strstr(msg, " (");
+  char sfile[400]; int sline = 0, scol = 0; char *paren = strstr(msg, " (");
   if ((!strcmp(cn, "SyntaxError") || !strcmp(cn, "IndentationError") || !strcmp(cn, "TabError")) && paren) {
     size_t ml = strlen(msg);
     if (ml > 0 && msg[ml - 1] == ')') {
       char *last = strrchr(paren, '(');
       char *comma = last ? strstr(last, ", line ") : NULL;
-      if (last && comma) { size_t fl = (size_t)(comma - last - 1); if (fl < sizeof sfile) { memcpy(sfile, last + 1, fl); sfile[fl] = 0; sline = atoi(comma + 7); *last = 0; size_t k = strlen(msg); while (k && msg[k - 1] == ' ') msg[--k] = 0; } }
+      if (last && comma) { size_t fl = (size_t)(comma - last - 1); if (fl < sizeof sfile) { memcpy(sfile, last + 1, fl); sfile[fl] = 0; sline = atoi(comma + 7); { char *cc = strstr(comma + 7, ", col "); if (cc) scol = atoi(cc + 6); } *last = 0; size_t k = strlen(msg); while (k && msg[k - 1] == ' ') msg[--k] = 0; } }
     }
   }
-  if (sline) print_frame(sfile, sline, NULL, col); else print_traceback(col);
+  if (sline) print_frame(sfile, sline, NULL, col, scol); else print_traceback(col);
   if (col) { if (msg[0]) fprintf(stderr, C_RED "%s" C_RST ": %s\n", cn, msg); else fprintf(stderr, C_RED "%s" C_RST "\n", cn); }
   else if (msg[0]) fprintf(stderr, "%s: %s\n", cn, msg); else fprintf(stderr, "%s\n", cn);
   g_tb_len = 0;
@@ -656,8 +685,8 @@ Value binop(int op, Value a, Value b) {
       case OP_SHL:
         if (y < 0) throw_error("ValueError", "negative shift count");
         if (x == 0) return V_int(0);
-        if (y > 62 || ((x << y) >> y) != x) return big_binop(op, a, b);
-        return V_int(x << y);
+        if (y > 62 || (long)((unsigned long)x << y) >> y != x) return big_binop(op, a, b);
+        return V_int((long)((unsigned long)x << y));
       case OP_SHR:
         if (y < 0) throw_error("ValueError", "negative shift count");
         if (y > 63) return V_int(x < 0 ? -1 : 0);
@@ -2266,23 +2295,30 @@ void interp_setup_path(const char *dir) {
 
 static int file_exists(const char *p) { FILE *f = fopen(p, "rb"); if (!f) return 0; fclose(f); return 1; }
 
+static char g_import_hint[1400];
 /* returns malloc'd source and fills path/is_pkg, or NULL */
 static char *find_module_source(const char *dotted, char *path, size_t psz, int *is_pkg) {
   char rel[1024]; size_t k = 0;
   for (const char *p = dotted; *p && k < sizeof rel - 1; p++) rel[k++] = *p == '.' ? '/' : *p;
   rel[k] = 0;
   List *sp = (List *)get_sys_path().o;
-  static const char *exts[] = {".cpi", ".cpy", ".py"};
+  g_import_hint[0] = 0;
   for (int i = 0; i < sp->len; i++) {
     if (sp->items[i].t != T_STR) continue;
     const char *dir = ((Str *)sp->items[i].o)->s;
-    for (int e = 0; e < 3; e++) {
-      snprintf(path, psz, "%s/%s%s", dir, rel, exts[e]);
-      if (file_exists(path)) { *is_pkg = 0; return read_file(path, NULL); }
-    }
-    for (int e = 0; e < 3; e++) {
-      snprintf(path, psz, "%s/%s/__init__%s", dir, rel, exts[e]);
-      if (file_exists(path)) { *is_pkg = 1; return read_file(path, NULL); }
+    snprintf(path, psz, "%s/%s.cpi", dir, rel);
+    if (file_exists(path)) { *is_pkg = 0; return read_file(path, NULL); }
+    snprintf(path, psz, "%s/%s/__init__.cpi", dir, rel);
+    if (file_exists(path)) { *is_pkg = 1; return read_file(path, NULL); }
+  }
+  /* not found: is there a legacy .py / .cpi file the user forgot to rename? */
+  for (int i = 0; i < sp->len && !g_import_hint[0]; i++) {
+    if (sp->items[i].t != T_STR) continue;
+    const char *dir = ((Str *)sp->items[i].o)->s;
+    static const char *old[] = {".cpi", ".py"};
+    for (int e = 0; e < 2; e++) {
+      char p2[1200]; snprintf(p2, sizeof p2, "%s/%s%s", dir, rel, old[e]);
+      if (file_exists(p2)) { snprintf(g_import_hint, sizeof g_import_hint, "found %.300s - cpy only loads .cpi files; rename it to %.200s/%.200s.cpi", p2, dir, rel); break; }
     }
   }
   return NULL;
@@ -2309,7 +2345,7 @@ Value import_module(Str *name) {
   if (!src) {
     for (int i = 0; g_stdlib[i].name; i++) if (!strcmp(g_stdlib[i].name, name->s)) { src = xstrdup(g_stdlib[i].src); snprintf(path, sizeof path, "<stdlib:%s>", name->s); fname = path; break; }
   }
-  if (!src) { decref(parent); throw_error("ModuleNotFoundError", "No module named '%s'", name->s); }
+  if (!src) { decref(parent); if (g_import_hint[0]) throw_error("ModuleNotFoundError", "No module named '%s' (%s)", name->s, g_import_hint); throw_error("ModuleNotFoundError", "No module named '%s'", name->s); }
   Env *menv = env_new_dict(NULL, NULL);
   { Value nm = V_str(name->s); dict_set_str(menv->vars, S_name, nm); decref(nm);
     Value fv = V_str(fname); dict_set_cstr(menv->vars, "__file__", fv); decref(fv);

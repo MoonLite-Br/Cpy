@@ -364,6 +364,11 @@ static void fix_look(Pstate *ps, RNode *x) {
 /* ---------------- matcher ---------------- */
 struct RM;
 typedef struct RK { int (*f)(struct RM *, struct RK *, int); struct RK *up; RNode *nd; int a, b; } RK;
+#ifdef __SANITIZE_ADDRESS__
+#define RE_FIRST_BUDGET (24L * 1024 * 1024)
+#else
+#define RE_FIRST_BUDGET (3L * 1024 * 1024)
+#endif
 typedef struct RM { long budget; char *base; const int *s; int n; int lo, hi; int *caps; int ng; int depth; int toodeep; int must_adv; int adv_pos; } RM;
 static int run(RM *m, RNode *x, int i, RK *k);
 static int callk(RM *m, RK *k, int i) { return k->f(m, k, i); }
@@ -432,7 +437,7 @@ static int bref_match(RM *m, RNode *x, int i, int *end) {
   *end = i + len; return 1;
 }
 static int run(RM *m, RNode *x, int i, RK *k) {
-  { char probe; long d = (long)(m->base - &probe); if (d < 0) d = -d; if (d > m->budget) { m->toodeep = 1; return 0; } }
+  { long d = (long)(m->base - (char *)__builtin_frame_address(0)); if (d < 0) d = -d; if (d > m->budget) { m->toodeep = 1; return 0; } }
   ++m->depth;
   int r = 0;
   switch (x->t) {
@@ -534,7 +539,7 @@ static Value caps_list(RM *m, int ng) {
 }
 static Prog *get_prog(Value v) { if (v.t != T_INT || v.i < 0 || v.i >= nprogs) throw_error("ValueError", "bad regex handle"); return progs[v.i]; }
 static void setup(RM *m, Prog *pg, const int *s, int n, int pos, int endpos) {
-  m->s = s; m->n = n; m->lo = pos; m->hi = endpos; m->ng = pg->ngroups; m->caps = xmalloc(sizeof(int) * 2 * (pg->ngroups + 1)); m->toodeep = 0; m->depth = 0; m->budget = 3L * 1024 * 1024; m->base = (char *)__builtin_frame_address(0);
+  m->s = s; m->n = n; m->lo = pos; m->hi = endpos; m->ng = pg->ngroups; m->caps = xmalloc(sizeof(int) * 2 * (pg->ngroups + 1)); m->toodeep = 0; m->depth = 0; m->budget = RE_FIRST_BUDGET; m->base = (char *)__builtin_frame_address(0);
 }
 static Value re_compile(ARGS) {
   UNUSED; chk("compile", n, 2, 2);

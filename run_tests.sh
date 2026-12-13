@@ -39,7 +39,7 @@ check() { # name, expected, actual
 }
 check "-c" "5050" "$("$BIN" -c 'print(sum(range(101)))')"
 check "stdin script" "42" "$(echo 'print(6 * 7)' | "$BIN")"
-check "--version" "cpy 1.13.11" "$("$BIN" --version)"
+check "--version" "cpy 1.14.0" "$("$BIN" --version)"
 "$BIN" -c 'raise ValueError("x")' >/dev/null 2>&1; check "uncaught exit code" "1" "$?"
 "$BIN" -c 'def f(:' >/dev/null 2>&1; check "syntax error exit code" "1" "$?"
 "$BIN" -c 'exit(7)' >/dev/null 2>&1; check "exit(7)" "7" "$?"
@@ -48,7 +48,13 @@ check "uncaught message" "ValueError: boom" "$("$BIN" -c 'raise ValueError("boom
 check "traceback line" '  File "<string>", line 3, in f' "$("$BIN" -c 'def f():
     x = 1
     return 1 / 0
-f()' 2>&1 | sed -n 3p)"
+f()' 2>&1 | grep -F 'line 3, in f')"
+check "traceback shows source line" '    return 1 / 0' "$("$BIN" -c 'def f():
+    x = 1
+    return 1 / 0
+f()' 2>&1 | grep -F 'return 1')"
+check "syntax error caret" '          ^' "$("$BIN" -c 'def f(:' 2>&1 | grep -F '^')"
+check "-v prints version" "cpy $("$BIN" --version | cut -d' ' -f2)" "$("$BIN" -v)"
 check "repl keeps state" "10" "$(printf 'def f(a):\n    return a * 2\n\nf(5)\n' | "$BIN" -i 2>/dev/null | grep -o '10$' | head -1)"
 check "sys.argv" "3 b" "$(printf 'import sys\nprint(len(sys.argv), sys.argv[2])\n' > $T/argv_t.cpi; "$BIN" $T/argv_t.cpi a b)"
 

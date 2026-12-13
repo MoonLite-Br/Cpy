@@ -41,8 +41,15 @@ cat > "$BINDIR/aotc" <<WRAPPER
 exec "$BINDIR/cpy" "$ROOT/selfhost/aotc.cpi" "\$@"
 WRAPPER
 chmod +x "$BINDIR/aotc"
+cat > "$BINDIR/cpm" <<WRAPPER
+#!/bin/sh
+# cpm - package manager for cpy (.cpi). See: cpm help
+exec "$BINDIR/cpy" -m cpm.cli "\$@"
+WRAPPER
+chmod +x "$BINDIR/cpm"
 
-echo "Installed: $BINDIR/cpy, $BINDIR/aotc"
+echo "Installed: $BINDIR/cpy, $BINDIR/aotc, $BINDIR/cpm"
 echo "Use: cpy                 -- REPL"
 echo "     cpy file.cpi         -- run a script"
 echo "     aotc in.cpi -o out   -- compile a numeric script to a native binary, then run ./out"
+echo "     cpm help             -- package manager"

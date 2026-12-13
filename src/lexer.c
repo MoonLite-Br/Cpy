@@ -4,7 +4,14 @@
 
 typedef struct { Token *t; int n, cap; } TokVec;
 
+static const char *g_lsrc; static int g_loff;
+int src_column(const char *src, int off) {
+  int ls = off; while (ls > 0 && src[ls - 1] != '\n') ls--;
+  int col = 1; for (int k = ls; k < off && src[k]; k++) if (((unsigned char)src[k] & 0xC0) != 0x80) col++;
+  return col;
+}
 static void tv_push(TokVec *tv, Token t) {
+  t.off = g_loff;
   if (tv->n >= tv->cap) { tv->cap = tv->cap ? tv->cap * 2 : 256; tv->t = xrealloc(tv->t, tv->cap * sizeof(Token)); }
   tv->t[tv->n++] = t;
 }
@@ -68,7 +75,7 @@ char *decode_escapes(const char *s, int len, int *outlen) {
 }
 
 static void lex_error(const char *file, int line, const char *msg) {
-  throw_error("SyntaxError", "%s (%s, line %d)", msg, file, line);
+  throw_error("SyntaxError", "%s (%s, line %d, col %d)", msg, file, line, g_lsrc ? src_column(g_lsrc, g_loff) : 1);
 }
 
 static int is_id_start(unsigned char c) { return isalpha(c) || c == '_' || c >= 0x80; }
@@ -76,6 +83,7 @@ static int is_id_char(unsigned char c) { return isalnum(c) || c == '_' || c >= 0
 
 Token *lex(const char *src, const char *file, int *ntok) {
   TokVec tv = {0};
+  g_lsrc = src; g_loff = 0;
   int indents[256]; int nind = 1; indents[0] = 0;
   int line = 1, depth = 0, bol = 1, i = 0;
   int last_nl = 1; /* last emitted token was NEWLINE (or nothing) */
@@ -87,7 +95,7 @@ Token *lex(const char *src, const char *file, int *ntok) {
       if (src[j] == '\r') j++;
       if (src[j] == '\n') { i = j + 1; line++; continue; }
       if (src[j] == 0) { i = j; break; }
-      i = j;
+      i = j; g_loff = j;
       if (col > indents[nind - 1]) {
         if (nind >= 255) lex_error(file, line, "too many indentation levels");
         indents[nind++] = col; tv_push(&tv, mk(TK_INDENT, line));
@@ -100,6 +108,7 @@ Token *lex(const char *src, const char *file, int *ntok) {
     unsigned char c = (unsigned char)src[i];
     if (c == 0) break;
     if (c == '\n') {
+      g_loff = i;
       i++;
       if (depth > 0) { line++; continue; }
       if (!last_nl) { tv_push(&tv, mk(TK_NEWLINE, line)); last_nl = 1; }
@@ -110,7 +119,7 @@ Token *lex(const char *src, const char *file, int *ntok) {
     if (c == '\\' && (src[i + 1] == '\n' || (src[i + 1] == '\r' && src[i + 2] == '\n'))) {
       i += src[i + 1] == '\n' ? 2 : 3; line++; continue;
     }
-    last_nl = 0;
+    last_nl = 0; g_loff = i;
     /* string with optional prefix */
     int pi = i, raw = 0, isf = 0, isb = 0;
     if (is_id_start(c)) {
@@ -185,6 +194,7 @@ Token *lex(const char *src, const char *file, int *ntok) {
           else t.i = v;
         }
       }
+      if ((src[j] == 'j' || src[j] == 'J') && !is_id_char((unsigned char)src[j + 1])) { t.k = TK_FLOAT; t.d = strtod(nb, NULL); t.raw = -1; j++; }   /* imaginary literal */
       free(nb);
       if (is_id_start((unsigned char)src[j])) lex_error(file, line, "invalid number literal");
       tv_push(&tv, t); i = j; continue;
@@ -215,7 +225,7 @@ Token *lex(const char *src, const char *file, int *ntok) {
   }
   if (!last_nl && tv.n > 0) tv_push(&tv, mk(TK_NEWLINE, line));
   while (nind > 1) { nind--; tv_push(&tv, mk(TK_DEDENT, line)); }
-  tv_push(&tv, mk(TK_EOF, line));
+  g_loff = i; tv_push(&tv, mk(TK_EOF, line));
   *ntok = tv.n;
   return tv.t;
 }
